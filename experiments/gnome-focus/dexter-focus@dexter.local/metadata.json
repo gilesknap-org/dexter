@@ -1,0 +1,6 @@
+{
+  "uuid": "dexter-focus@dexter.local",
+  "name": "Dexter focus experiment",
+  "description": "Window switching on an isolated test bus",
+  "shell-version": ["50"]
+}
