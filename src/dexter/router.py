@@ -62,6 +62,13 @@ class Router:
         if key == normalize(self.wake):
             self.awake = True
             return {"action": "wake"}
+        # Only allow navigation when waking, never Send or Discard.
+        prefix = normalize(self.wake) + " "
+        if key.startswith(prefix):
+            command = COMMANDS.get(key.removeprefix(prefix))
+            if command in ACTIONS:
+                self.awake = True
+                return {"action": command}
         if not self.awake or not key:
             return None
         if key in COMMANDS:

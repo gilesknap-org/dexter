@@ -65,3 +65,12 @@ def test_short_navigation_only():
         router.classify = lambda _, value=forbidden: value
         text = "Please scroll down"
         assert router.route(text) == {"action": "draft", "text": text}
+
+
+def test_wake_with_navigation_only():
+    router = Router()
+    assert router.route("Hey Dexter, send it") is None
+    assert router.route("Hey Dexter discard draft") is None
+    assert router.route("Hey Dexter, scroll up.") == {"action": "up"}
+    assert router.awake
+    assert router.route("Hey Dexter scroll down") == {"action": "down"}

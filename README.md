@@ -24,7 +24,7 @@ access to support scrolling and Vimium. The T3 integration currently targets
 http://127.0.0.1:3773 and the English T3 interface.
 
 Click the extension to start. ZZ waits for “Hey Dexter”, ON accepts speech,
-and ? indicates a problem (hover for details). Pause after each command.
+and ? indicates a problem (hover for details). You can also say “Hey Dexter, scroll up” in one breath. Pause after each command.
 “Dexter, go to sleep” suspends routing. Click again to release the microphone.
 While asleep, speech is still transcribed locally to detect the wake phrase.
 The CPU runs both models. No model service or API key is needed.
