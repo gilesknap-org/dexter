@@ -1,11 +1,90 @@
 # Dexter
 
-Dexter is a planned open-source voice controller for hands-free development
+Dexter is an experimental open-source voice controller for hands-free development
 with T3 Code, Chrome and GNOME on Linux.
 
-**Status** — Design stage. There is no runnable software yet.
+**Status** — First prototype. Live Chrome integration still needs testing.
 
-## A typical session
+## Try the prototype
+
+Use Linux with PipeWire, uv, Chrome, Vimium and write access to /dev/uinput.
+Run these commands from the checkout.
+
+```sh
+uv sync
+uv run dexter download
+uv run dexter install
+```
+
+Download fetches checksum-pinned Parakeet and Silero models into
+~/.cache/dexter. Install registers a Chrome native host for the checkout path.
+In chrome://extensions enable Developer mode and Load unpacked, select the
+chrome directory, then pin Dexter. The extension requests HTTP and HTTPS page
+access to support scrolling and Vimium. The T3 integration currently targets
+http://127.0.0.1:3773 and the English T3 interface.
+
+After changes to the Chrome extension, open chrome://extensions with Developer
+mode enabled and click the circular reload arrow on the Dexter card. Return to
+your T3 tab and start Dexter again. Hover over the badge to check the running
+version. The toolbar icon alone only restarts the Python listener.
+
+Click the extension to start. ZZ waits for “Hey Dexter” or “Dexter” alone. ON accepts speech,
+and ? indicates a problem (hover for details). You can also say “Hey Dexter, scroll up” in one breath. Pause after each command. A custom wake phrase disables the single-word fallback.
+“Dexter, go to sleep” suspends routing. Click again to release the microphone.
+While asleep, speech is still transcribed locally to detect the wake phrase.
+The CPU runs both models. No model service or API key is needed.
+
+- Say “next thread”, “previous thread”, “toggle diff”, “scroll down” or
+  “scroll up”. Switch with “next tab” or “previous tab”.
+- Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
+  “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
+- Other speech goes into an empty T3 composer or appends to Dexter's draft.
+  Wait until the text appears, review it, then say “send it” by itself.
+  “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
+  as separate utterances. These only send a Dexter draft in T3. They never
+  press Enter in other applications. Say “discard draft” to clear it.
+  Send requires a matching
+  unchanged draft in the same page. There is no automatic approval action.
+
+### Voice command reference
+
+Say **“Hey Dexter, show phrases”** to open the command list on the current
+T3 or web page. When already awake, you can also say **“What can I say?”**,
+**“Phrase help”** or **“Show commands”**. The panel uses your configured wake
+and sleep phrases and lists the local command aliases.
+
+Say **“Scroll down”** or **“Scroll up”** to read the list, then **“Close help”**
+to return to the page. Escape and the close button work too. Opening help
+cancels pending automatic submission. While help is open, dictation and send
+commands leave the draft alone. Chrome internal pages cannot display the panel.
+
+### Conversational sending (experimental)
+
+After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at
+least four words can trigger a WAIT badge even without final punctuation.
+Dexter checks for common unfinished endings, then waits for four seconds of
+quiet audio after transcription. Speech detection cancels the pending send.
+Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
+to submit explicitly. “Disable auto send” or “Disable automatic sending” returns to manual.
+The Chrome listener remembers your choice across sleep and restarts in
+~/.config/dexter/automatic-sending. AUTO indicates automatic sending is on.
+SENT means Dexter clicked the send button. Check T3 for delivery.
+Changing tabs or windows cancels a pending send. Only an unchanged Dexter draft
+with a normal Send or Submit message action can be sent. Busy threads with
+Queue or Steer controls require manual interaction.
+
+This is a local punctuation and silence heuristic. A long pause may submit
+an unfinished thought. Short fragments and trailing connectors can leave a draft unsent.
+Use manual sending when premature submission would matter.
+
+For custom phrases put `{"wake":"Hey Juno","sleep":"Goodbye Juno"}` in
+~/.config/dexter/phrases.json. Restart the host after changes.
+
+Use `uv run dexter simulate` (one utterance per line) or `uv run dexter listen`
+(microphone) to print actions without controlling Chrome. Run `uv run pytest`,
+`uv run pyright src tests` and `node --test tests/bridge.test.cjs` for checks.
+
+## Target session
 
 > Hey Dexter.  
 > Switch to the next T3 thread.  
@@ -37,3 +116,19 @@ and arbitrary shell execution are out of scope.
 ## License
 
 [MIT](LICENSE)
+
+## Optional Claude routing
+
+Set CLAUDE_API_KEY or ANTHROPIC_API_KEY in your environment or ~/.env.
+Protect the file with mode 600. To opt in, run
+`mkdir -p ~/.config/dexter && touch ~/.config/dexter/use-claude` and restart
+Dexter. Remove that marker and restart to disable. This applies to simulate
+and listen as well as Chrome.
+
+Exact commands and ordinary dictation stay local. Short phrases that resemble
+navigation requests (up to 14 words and 160 characters) may be sent as text
+to Claude Haiku 5.5, including dictation that matches that pattern. Standard
+API charges apply. No audio, screenshots, page content or history are included.
+The model can select adjacent tabs or threads, scroll, or request link hints.
+Unrecognised replies and API errors fall back to the original draft text.
+Review the draft before saying “send it”.

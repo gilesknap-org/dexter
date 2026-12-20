@@ -1,0 +1,164 @@
+"""Dexter command-line interface and Chrome native messaging host."""
+
+import hashlib
+import json
+import os
+import signal
+import struct
+import sys
+import time
+from argparse import ArgumentParser
+from collections.abc import Sequence
+from importlib import import_module
+from pathlib import Path
+from threading import Thread
+from typing import Any
+
+from . import __version__
+from .router import Router
+
+CONFIG = Path.home() / ".config/dexter"
+HOST = "org.gilesknap.dexter"
+
+
+def install() -> None:
+    extension = Path("chrome").resolve()
+    if not (extension / "manifest.json").is_file():
+        raise SystemExit("Run from the Dexter checkout")
+    digest = hashlib.sha256(bytes(extension)).hexdigest()[:32]
+    ident = digest.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop"))
+    folder = Path.home() / ".config/google-chrome/NativeMessagingHosts"
+    folder.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "name": HOST,
+        "description": "Dexter speech",
+        "path": str(Path(sys.executable).parent / "dexter"),
+        "type": "stdio",
+        "allowed_origins": [f"chrome-extension://{ident}/"],
+    }
+    (folder / f"{HOST}.json").write_text(json.dumps(manifest, indent=2))
+    print(f"Load unpacked {extension} in chrome://extensions (ID {ident})")
+
+
+def keyboard() -> None:
+    """Accept only short Vimium hints from the extension, never arbitrary keys."""
+    import re
+
+    ev: Any = import_module("evdev")
+    keys: dict[str, int] = {
+        c: getattr(ev.ecodes, "KEY_" + c.upper()) for c in "abcdefghijklmnopqrstuvwxyz"
+    }
+    keys["!"] = ev.ecodes.KEY_ESC
+    try:
+        with ev.UInput(
+            {ev.ecodes.EV_KEY: list(keys.values())}, name="Dexter hints"
+        ) as device:
+            while header := sys.stdin.buffer.read(4):
+                size = struct.unpack("=I", header)[0]
+                if size > 128:
+                    return
+                hint = json.loads(sys.stdin.buffer.read(size))
+                if isinstance(hint, str) and hint in (
+                    "send-clicked",
+                    "draft-mismatch",
+                    "send-unavailable",
+                    "thread-busy",
+                    "composer-unavailable",
+                    "send-cancelled",
+                ):
+                    status(hint)
+                    continue
+                if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!", hint):
+                    for letter in hint:
+                        for value in (1, 0):
+                            device.write(ev.ecodes.EV_KEY, keys[letter], value)
+                            device.syn()
+                            time.sleep(0.02)
+    finally:
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+def status(event: str) -> None:
+    """Keep just the latest event, without prompt text or microphone audio."""
+    try:
+        CONFIG.mkdir(parents=True, exist_ok=True)
+        (CONFIG / "status").write_text(f"{time.strftime('%T')} {event}\n")
+    except OSError:
+        pass
+
+
+def emit(message: dict[str, str]) -> None:
+    event = message["action"]
+    if event == "draft" and message.get("token"):
+        event = "waiting-for-silence"
+    status(event)
+    data = json.dumps(message).encode()
+    sys.stdout.buffer.write(struct.pack("=I", len(data)) + data)
+    sys.stdout.buffer.flush()
+
+
+def main(args: Sequence[str] | None = None) -> None:
+    parser = ArgumentParser()
+    parser.add_argument("-v", "--version", action="version", version=__version__)
+    parser.add_argument("mode", nargs="?", default="help")
+    options = parser.parse_args(args)
+    if options.mode == "install":
+        install()
+        return
+    if options.mode == "download":
+        from .speech import download
+
+        download()
+        return
+    native = options.mode.startswith("chrome-extension://")
+    if not native and options.mode not in ("simulate", "listen"):
+        parser.print_help()
+        return
+    config = CONFIG / "phrases.json"
+    router = Router(**json.loads(config.read_text())) if config.exists() else Router()
+    if (CONFIG / "use-claude").is_file():
+        from .claude import classifier
+
+        router.classify = classifier()
+    preference = CONFIG / "automatic-sending"
+    if native:
+        router.automatic = preference.exists()
+        Thread(target=keyboard, daemon=True).start()
+        status("starting")
+        emit({"action": "sleep"})
+    gate = None
+    if options.mode == "simulate":
+        lines = sys.stdin
+    else:
+        from .speech import SilenceGate, listen
+
+        gate = SilenceGate()
+        lines = listen(gate, emit if native else None, lambda: not router.awake)
+    try:
+        for line in lines:
+            action = router.route(line)
+            if native and not action:
+                status("sleeping")
+            if action and native:
+                if action["action"] == "autoOn":
+                    preference.touch()
+                elif action["action"] == "autoOff":
+                    preference.unlink(missing_ok=True)
+                if router.awake:
+                    action["automatic"] = "on" if router.automatic else "off"
+                if gate:
+                    gate.arm(action.get("token", ""))
+                emit(action)
+            elif not native:
+                print(action or "Sleeping", flush=True)
+    except KeyboardInterrupt:
+        if native:
+            status("stopped")
+    except Exception as error:
+        if native:
+            status(type(error).__name__)
+        raise
+
+
+if __name__ == "__main__":
+    main()
