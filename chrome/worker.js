@@ -126,6 +126,8 @@ function execute({ action, text, token, retryId }) {
       panel.scrollBy({ top: (action === "up" ? -1 : 1) * innerHeight * 0.65 });
       return;
     }
+    // Keep the caret in the composer so T3 can accept a completion.
+    if (action === "tabKey") return "\t";
     if (action === "hints") {
       document.activeElement?.blur();
 

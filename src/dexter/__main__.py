@@ -41,7 +41,7 @@ def install() -> None:
 
 
 def keyboard(busy: Event) -> None:
-    """Accept only short Vimium hints from the extension, never arbitrary keys."""
+    """Accept short Vimium hints and explicit control keys from the extension."""
     import re
 
     ev: Any = import_module("evdev")
@@ -49,6 +49,7 @@ def keyboard(busy: Event) -> None:
         c: getattr(ev.ecodes, "KEY_" + c.upper()) for c in "abcdefghijklmnopqrstuvwxyz"
     }
     keys["!"] = ev.ecodes.KEY_ESC
+    keys["\t"] = ev.ecodes.KEY_TAB
     try:
         with ev.UInput(
             {ev.ecodes.EV_KEY: list(keys.values())}, name="Dexter hints"
@@ -72,7 +73,7 @@ def keyboard(busy: Event) -> None:
                         busy.clear()
                     status(hint)
                     continue
-                if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!", hint):
+                if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!|\t", hint):
                     for letter in hint:
                         for value in (1, 0):
                             device.write(ev.ecodes.EV_KEY, keys[letter], value)

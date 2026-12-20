@@ -38,6 +38,9 @@ The CPU runs both models. No model service or API key is needed.
 
 - Say “next thread”, “previous thread”, “toggle diff”, “scroll down” or
   “scroll up”. Switch with “next tab” or “previous tab”.
+- Say “Tab”, “press Tab” or “hit Tab” by itself to press the Tab key once.
+  In the T3 composer this accepts an available completion. Without a suggestion,
+  the focused control handles Tab normally. “Next tab” still switches browser tabs.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
 - Other speech goes into an empty T3 composer or appends to Dexter's draft.

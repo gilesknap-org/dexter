@@ -336,3 +336,12 @@ test("deferred submission is cancelled when draft, focus or instructions change"
     assert.equal(b.sent(), 0);
   }
 });
+
+test("Tab requests one native key without blurring the composer", () => {
+  const b = browser();
+  b.context.document.activeElement = { blur: () => assert.fail("focus moved") };
+  assert.equal(b.run({ action: "tabKey" }), "\t");
+  assert.equal(b.sent(), 0);
+  b.context.document.hasFocus = () => false;
+  assert.match(b.run({ action: "tabKey" }).failure, /Focus Chrome/);
+});
