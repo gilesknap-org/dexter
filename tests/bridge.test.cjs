@@ -91,3 +91,35 @@ test("automatic send is bound to one draft revision", () => {
   b.run({ action: "autoSend", token: "b" });
   assert.equal(b.sent(), 1);
 });
+
+test("restricted tabs refuse dictation but still allow voice tab navigation", async () => {
+  const { context } = browser();
+  const { chrome, route } = context;
+  let badge, selected;
+  chrome.action.setBadgeText = ({ text }) => {
+    badge = text;
+  };
+  chrome.action.setTitle = () => {};
+  chrome.windows.getLastFocused = async () => ({ focused: true, id: 1 });
+  chrome.tabs.update = async (id) => {
+    selected = id;
+  };
+  chrome.scripting = {
+    executeScript: () => assert.fail("unexpected injection"),
+  };
+  for (const url of [
+    undefined,
+    "chrome://extensions/",
+    "https://chromewebstore.google.com/",
+  ]) {
+    chrome.tabs.query = async () => [
+      { id: 1, active: true, url },
+      { id: 2, url: "http://127.0.0.1:3773/" },
+    ];
+    await route({ action: "draft", text: "Test", token: "one" });
+    assert.equal(badge, "TAB");
+    await route({ action: "nextTab" });
+    assert.equal(selected, 2);
+    await route({ action: "autoSend", token: "one" });
+  }
+});

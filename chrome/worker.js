@@ -167,6 +167,19 @@ async function route(message) {
     );
   }
   if (action === "unknown") throw Error("Repeat hint using phonetic letters");
+  // Chrome omits the URL when this extension lacks access to the page.
+  // Keep tab navigation available, but never inject or replay a blocked prompt.
+  const url = tabs[index].url;
+  if (
+    !url ||
+    !/^https?:\/\//i.test(url) ||
+    url.startsWith("https://chromewebstore.google.com/")
+  ) {
+    return status(
+      "TAB",
+      "Switch to T3 or a regular web page, then repeat your command.",
+    );
+  }
   const [result] = await chrome.scripting.executeScript({
     target: { tabId: tabs[index].id },
     func: execute,
