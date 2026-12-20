@@ -2439,3 +2439,48 @@ test("a checked send dropped on a different tab releases the native gate", async
   assert.equal(b.messages.at(-1), "send-cancelled");
   assert.equal(b.sent(), 0);
 });
+
+test("late checked send after interruption releases busy only for its revision", async () => {
+  const b = sentenceBrowser();
+  await b.dictate("a");
+  b.context.interrupt();
+  b.messages.length = 0;
+  await b.approve("a");
+  await b.approve("a");
+  assert.deepEqual(b.messages, ["send-cancelled"]);
+  await b.dictate("b");
+  await b.approve("a");
+  assert.equal(b.messages.at(-1).sentence, "b");
+  await b.approve("b");
+  assert.equal(b.sent(), 1);
+});
+
+test("a stale dispatch cannot cancel a newer checked send in flight", async () => {
+  const b = sentenceBrowser();
+  const tabs = b.context.chrome.tabs;
+  const query = tabs.query;
+  const delays = [];
+  const delay = () => new Promise(resolve => delays.push(() => resolve(query())));
+  await b.dictate("a");
+  tabs.query = delay;
+  const first = b.approve("a");
+  await new Promise(setImmediate);
+  tabs.query = query;
+  await b.dictate("b");
+  tabs.query = delay;
+  const second = b.approve("b");
+  await new Promise(setImmediate);
+  delays[0]();
+  await first;
+  assert.equal(b.messages.at(-1).sentence, "b");
+  delays[1]();
+  await second;
+  assert.equal(b.sent(), 1);
+});
+
+test("unheard audio outside Chrome does not report a send failure", async () => {
+  const b = sentenceBrowser();
+  b.context.chrome.windows.getLastFocused = async () => ({ focused: false });
+  await b.route({ action: "unheard" });
+  assert.deepEqual(b.messages, []);
+});

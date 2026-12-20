@@ -1219,6 +1219,9 @@ function execute({
 
 let port;
 let pending;
+// Track the last scheduled revision even after dispatch consumes pending.
+let latestRevision;
+let interruptedSentence;
 let waiting;
 let discardJob;
 let inspection;
@@ -1411,6 +1414,7 @@ function interrupt() {
   generation++;
   clearInspection();
   if (waiting) clearTimeout(waiting.timer);
+  if (pending?.sentence) interruptedSentence = pending.token;
   if (pending || waiting) {
     status(automatic ? "AUT" : "MAN", "Automatic send cancelled");
     port?.postMessage("send-cancelled");
@@ -1510,8 +1514,15 @@ async function route(message) {
     return;
   }
   if (action === "autoSend" && (!pending || pending.token !== message.token ||
-      (pending.sentence && message.checked !== "yes")))
+      (pending.sentence && message.checked !== "yes"))) {
+    // A focus change can precede the native gate raising busy at silence.
+    if (message.checked === "yes" && message.token &&
+        message.token === interruptedSentence && !pending && !waiting) {
+      interruptedSentence = undefined;
+      port?.postMessage("send-cancelled");
+    }
     return;
+  }
   const reply =
     action === "notice" ||
     action === "selectThread" ||
@@ -1579,11 +1590,11 @@ async function dispatch(message, scheduled, { job, source }) {
   if (action === "notice") status("T3", "See the answer in T3");
   const current = generation;
   const dropped = () => {
-    if (action === "autoSend" && message.checked === "yes" && !pending && !waiting)
+    if (action === "autoSend" && message.checked === "yes" && scheduled === latestRevision && !pending && !waiting)
       port?.postMessage("send-cancelled");
   };
   const win = await chrome.windows.getLastFocused();
-  if (!win.focused && action === "cancel") return;
+  if (!win.focused && (action === "cancel" || action === "unheard")) return;
   if (!win.focused) throw Error("Focus Chrome first");
   const tabs = await chrome.tabs.query({ windowId: win.id });
   if (current !== generation) return dropped();
@@ -1598,7 +1609,9 @@ async function dispatch(message, scheduled, { job, source }) {
       const [check] = await chrome.scripting.executeScript({
         target: { tabId: tabs[index].id }, func: execute, args: [{ action: "checkMenu" }],
       });
-      if (current !== generation || check?.result?.choosing !== false) return;
+      if (current !== generation) return;
+      if (check?.result?.choosing !== false)
+        return status("TAB", "Check the T3 composer and close suggestions before switching tabs.");
     }
     const delta = action === "nextTab" ? 1 : -1;
     return chrome.tabs.update(
@@ -1734,6 +1747,8 @@ async function dispatch(message, scheduled, { job, source }) {
   ) {
     const sentence = message.sentence === "yes";
     pending = { tab: tabs[index].id, documentId:result.documentId, token: message.token, sentence };
+    latestRevision = pending;
+    interruptedSentence = undefined;
     if (sentence) {
       // Only opaque voice revision IDs leave the composer.
       port?.postMessage({sentence: message.token, prior: result.result?.prior || ""});

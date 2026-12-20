@@ -433,7 +433,7 @@ class Router:
             if key in ("one", "two", "three", "four", "five", "1", "2", "3", "4", "5"):
                 draft["pickerNumber"] = option
             return draft
-        if key.startswith("filter "):
+        if key == "clear" or key.startswith("filter "):
             draft.update(selection_terms(text))
             return draft
         # A reason attached to a UI request does not make it coding prose.
@@ -443,10 +443,11 @@ class Router:
             and discussion(key)
             and re.match(
                 r"^(?:open|close|hide|show|switch|toggle|expand|collapse|discard|"
-                r"clear|cancel|send|dismiss|navigate|jump|restore|go back)\b.*"
+                r"clear|cancel|send|dismiss|navigate|jump|restore|go|take|bring|"
+                r"move to|move me|return|hop|head|pull|put|tuck|reveal|display)\b.*"
                 r"\b(?:side ?bar|panels?|panes?|tabs?|threads?|chats?|conversation|"
-                r"draft|message|prompt|help|phrases?|window|menu|t3)\b",
-                navigation.conversational(nav_key),
+                r"draft|message|prompt|help|phrases?|window|menu|back|forward|t3)\b",
+                control_phrase(nav_key),
             )
         ):
             draft["manual"] = "yes"
@@ -556,6 +557,15 @@ def uncertain_control(key: str) -> bool:
     )
 
 
+def control_phrase(key: str) -> str:
+    return re.sub(
+        r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
+        r"|let s |let me |i d like to |i need to |i want to )?(?:please )?",
+        "",
+        navigation.conversational(key),
+    )
+
+
 def control_candidate(key: str, text: str) -> bool:
     """Only ask about direct requests or status questions, never reports."""
     if re.search(r'["“”‘`]', text) or re.search(
@@ -572,12 +582,7 @@ def control_candidate(key: str, text: str) -> bool:
         return False
     if navigation.non_chat_destination(key):
         return False
-    phrase = re.sub(
-        r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
-        r"|let s |let me |i d like to |i need to |i want to )?(?:please )?",
-        "",
-        key,
-    )
+    phrase = control_phrase(key)
     return bool(
         re.match(
             r"^(?:switch|jump|hop|head|move|take|return|bring|go|navigate|back|forward|"

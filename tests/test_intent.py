@@ -503,6 +503,15 @@ def test_abandon_after_rows_received():
 @pytest.mark.parametrize(
     "text",
     [
+        "I want to close the sidebar because it is in the way",
+        "Let's close the sidebar because it is in the way",
+        "I'd like to switch threads because this one is stuck",
+        "I need to go back to the last thread because I forgot something",
+        "Take me to the router thread because I need to check",
+        "Bring up the sidebar because I need it",
+        "Move to the next thread because this one is done",
+        "Return to the previous thread because I need it",
+        "Take me back because I clicked the wrong thread",
         "Close the sidebar because it is in the way",
         "Discard the draft because it is wrong",
         "Close this thread, the reason is it is done",
@@ -512,3 +521,13 @@ def test_abandon_after_rows_received():
 def test_explanations_do_not_authorize_control_requests(text: str):
     router = Router(awake=True, hybrid=True, automatic=True)
     assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+
+
+def test_clear_without_a_menu_does_not_arm_sending():
+    router = Router(awake=True, hybrid=True, automatic=True)
+    assert router.route("Clear") == {
+        "action": "draft",
+        "text": "Clear",
+        "filterFile": "",
+        "filterSlug": "",
+    }
