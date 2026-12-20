@@ -39,15 +39,33 @@ The CPU runs both models. No model service or API key is needed.
 - Say “next thread”, “previous thread”, “toggle diff”, “scroll down” or
   “scroll up”. Switch with “next tab” or “previous tab”.
 - Say “Tab”, “press Tab” or “hit Tab” by itself to press the Tab key once.
-  In the T3 composer this accepts an available completion. Without a suggestion,
-  the focused control handles Tab normally. “Next tab” still switches browser tabs.
+  In the focused T3 composer this accepts an available completion. Say “send it”
+  to submit it, or with auto send enabled, pause for two seconds. If Tab
+  moves focus or leaves the text unchanged, it starts no countdown.
+  “Next tab” still switches browser tabs.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
-- Other speech goes into an empty T3 composer or appends to Dexter's draft.
+- Say “open palette” in T3, pause until the search field has focus, then
+  say “open issues”. Say “select that” to accept the highlighted result.
+  Use “arrow down” or “arrow up” to change the highlight first.
+- In the Issues search box, dictate a query, then say “apply search”.
+  Say “Tab” until the desired GitHub issue row has keyboard focus, then
+  “select that” or “go with this issue”. These phrases all act on the
+  focused T3 control. They never send the chat draft.
+- Ordinary dictation goes into the focused text field on any regular HTTP or
+  HTTPS page, including search boxes, textareas and rich-text editors.
+  It inserts at the caret or replaces selected text without starting auto send.
+  The page receives that text immediately. Check focus before speaking.
+  Password fields, terminal helpers and cross-origin frames are excluded.
+  Send and discard are blocked while another text field has focus.
+- Otherwise, speech appends to the T3 composer, including text you typed yourself.
+  Send and discard then apply to the entire combined prompt.
   Wait until the text appears, review it, then say “send it” by itself.
   “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
   as separate utterances. These only send a Dexter draft in T3. They never
-  press Enter in other applications. Say “discard draft” to clear it.
+  press Enter in other applications. Say **“Cancel”**, “cancel draft”, “clear draft” or “discard draft”
+  to clear the unchanged Dexter draft. “Cancel” dismisses an active shortcut
+  confirmation or link hints first. Say “cancel send” to keep the text.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
@@ -61,7 +79,7 @@ Hover over the Dexter icon for the full status.
 | `ZZ` | Waiting for the wake phrase |
 | `ON` | Listening with manual sending |
 | `AUT` | Listening with automatic sending |
-| `4s` | Waiting for four seconds of silence before sending |
+| `2s` | Waiting for two seconds of silence before sending |
 | `CFM` | Say Confirm or Cancel within ten seconds |
 | `BLK` | Shortcut blocked for safety |
 | `BSY` | Waiting for T3 to finish |
@@ -77,7 +95,10 @@ Combine Control, Alt and Shift with a letter, digit, F1–F12 or named key.
 Examples include “Control C”, “Alt X”, “Control Shift P” and “Shift Tab”.
 Say “Space”, “Escape”, “Backspace”, “Arrow down”, “Page up” or “Page down”
 on their own. Prefix single letters, digits, Home, End and Delete with “press”.
-“Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
+Say **“Enter”** alone to press the actual Enter key once. Check focus first.
+It can accept a palette result, open a focused issue, insert a newline,
+submit a form, send a prompt or run a terminal command. It bypasses Dexter’s
+draft checks. “Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
 
 Keep Chrome focused. Dexter uses a Linux virtual keyboard, so desktop shortcuts
 can take precedence over the web page. A keyboard edit can invalidate automatic
@@ -121,9 +142,9 @@ commands leave the draft alone. Chrome internal pages cannot display the panel.
 ### Conversational sending (experimental)
 
 After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at
-least four words can trigger a `4s` badge even without final punctuation.
+least four words can trigger a `2s` badge even without final punctuation.
 The short reply “Yes, do that” also qualifies.
-Dexter checks for common unfinished endings, then waits for four seconds of
+Dexter checks for common unfinished endings, then waits for two seconds of
 quiet audio after transcription. Speech detection cancels the pending send.
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
 to submit explicitly. “Disable auto send” or “Disable automatic sending” returns to manual.
@@ -198,8 +219,11 @@ explicit choice can directly select a row. Ordinary coding requests such
 as “implement a thread switcher” remain dictation. Use the forms above.
 Unrecognised phrasing may become a prompt, especially with auto-send on.
 
-Opening a thread requires resolving visible composer text first. Navigation
-interrupts automatic and deferred submission. Switching while an attachment
+You can switch threads or start a new one with an unsent draft. T3 manages
+each thread’s draft. Dexter leaves the content alone, cancels automatic and
+deferred sends and forgets its permission to send or discard that draft.
+When you return, review the text and say “Enter” to submit it directly or
+dictate more to resume guarded sending. Switching while an attachment
 is being prepared is best avoided because attachment-only drafts may not
 be detectable. Dexter checks the document, URL, selected row and sidebar
 again before clicking. A change to relative age alone cancels a most-recent

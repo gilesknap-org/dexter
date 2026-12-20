@@ -36,7 +36,7 @@ def test_native_preference_survives_restart(tmp_path: "Path"):
             assert emit.call_args.args[0]["automatic"] == expected
 
 
-def test_one_unmodified_tab_from_chrome():
+def test_one_unmodified_tab_and_enter_from_chrome():
     import io
     import struct
     from threading import Event
@@ -47,7 +47,10 @@ def test_one_unmodified_tab_from_chrome():
     from dexter import __main__ as cli
 
     message = b'"\\t"'
-    stream = io.BytesIO(struct.pack("=I", len(message)) + message)
+    enter = b'"\\r"'
+    stream = io.BytesIO(
+        b"".join(struct.pack("=I", len(m)) + m for m in (message, enter))
+    )
     device = MagicMock()
     with (
         patch("evdev.UInput") as uinput,
@@ -60,6 +63,10 @@ def test_one_unmodified_tab_from_chrome():
         call.write(ecodes.EV_KEY, ecodes.KEY_TAB, 1),
         call.syn(),
         call.write(ecodes.EV_KEY, ecodes.KEY_TAB, 0),
+        call.syn(),
+        call.write(ecodes.EV_KEY, ecodes.KEY_ENTER, 1),
+        call.syn(),
+        call.write(ecodes.EV_KEY, ecodes.KEY_ENTER, 0),
         call.syn(),
     ]
 
