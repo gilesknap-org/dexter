@@ -110,17 +110,27 @@ def test_silence_requires_new_audio_and_speech_cancels():
     from dexter.speech import SilenceGate
 
     gate = SilenceGate()
-    with patch("dexter.speech.time.monotonic", return_value=0):
+    with patch("dexter.speech.time.monotonic", return_value=0) as clock:
         gate.arm("one")
-        for _ in range(126):
+        clock.return_value = 2
+        # 62 blocks of 512 samples fall just short of 32,000 quiet samples.
+        for _ in range(62):
             assert gate.update(False) is None
-        assert gate.update(True) == {"action": "speech"}
-        gate.arm("two")
-    with patch("dexter.speech.time.monotonic", return_value=5):
-        for _ in range(124):
-            assert gate.update(False) is None
-        assert gate.update(False) == {"action": "autoSend", "token": "two"}
+        assert gate.update(False) == {"action": "autoSend", "token": "one"}
         assert gate.update(False) is None
+
+        gate.arm("two")
+        clock.return_value = 3.999
+        for _ in range(63):
+            assert gate.update(False) is None
+        clock.return_value = 4
+        assert gate.update(False) == {"action": "autoSend", "token": "two"}
+
+        gate.arm("three")
+        assert gate.update(True) == {"action": "speech"}
+        clock.return_value = 6
+        for _ in range(63):
+            assert gate.update(False) is None
 
 
 def test_auto_send_does_not_rely_on_transcriber_punctuation():
@@ -187,3 +197,56 @@ def test_tab_key_is_distinct_from_browser_tabs_and_dictation():
     assert r.route("Previous tab") == {"action": "prevTab"}
     prompt = "Explain what the tab key does"
     assert r.route(prompt) == {"action": "draft", "text": prompt}
+
+
+def test_tab_completion_arms_silence_only_in_automatic_mode():
+    r = Router(awake=True, automatic=True)
+    first = r.route("Hit tab")
+    second = r.route("Press tab")
+    assert first and second and first["action"] == second["action"] == "tabKey"
+    assert first["token"] != second["token"]
+    r.route("Disable automatic sending")
+    assert r.route("Hit tab") == {"action": "tabKey"}
+
+
+def test_composer_queries_are_standalone_and_never_arm_sending():
+    router = Router(automatic=True)
+    assert router.route("at file router") is None
+    router.awake = True
+    for phrase, query in (
+        ("At file router.", "@router"),
+        (
+            "at file src forward slash test underscore router dot pie",
+            "@src/test_router.py",
+        ),
+        ("at file router dot py", "@router.py"),
+        ("At file router.py.", "@router.py"),
+        ("At file src/test_router.py.", "@src/test_router.py"),
+        ("At file src/test_router dot pie", "@src/test_router.py"),
+        ("dollar skill PR cycle", "$pr-cycle"),
+        ("slash skill PR cycle", "/pr-cycle"),
+        ("slash plan", "/plan"),
+    ):
+        assert router.route(phrase) == {"action": "composer", "text": query}
+    assert router.route("Skill PR cycle") == {"action": "skill", "text": "pr-cycle"}
+    for phrase in ("look at file router", "a skill for this", "say slash plan"):
+        assert (router.route(phrase) or {})["action"] == "draft"
+
+
+def test_menu_controls_retain_dictation_fallback():
+    router = Router(awake=True)
+    for phrase, option in (
+        ("Next.", "next"),
+        ("previous", "previous"),
+        ("next option", "next"),
+        ("previous option", "previous"),
+        ("choose two", "2"),
+        ("choose 3", "3"),
+    ):
+        assert router.route(phrase) == {
+            "action": "draft",
+            "text": phrase,
+            "option": option,
+        }
+    assert router.route("next thread") == {"action": "next"}
+    assert router.route("previous tab") == {"action": "prevTab"}
