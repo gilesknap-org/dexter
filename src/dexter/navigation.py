@@ -13,15 +13,51 @@ from typing import Any, TypeGuard
 import httpx
 
 Message = dict[str, str]
+PANEL_VERBS = {
+    "show": ("show", "show me", "open", "open up", "expand", "bring up", "pull up"),
+    "hide": ("hide", "close", "collapse", "dismiss", "shut", "put away"),
+    "toggle": ("toggle",),
+}
+PANEL_NAMES = {
+    "Sidebar": (
+        "sidebar",
+        "side bar",
+        "side panel",
+        "sidepanel",
+        "side pane",
+        "left panel",
+        "left pane",
+        "left sidebar",
+        "left side bar",
+        "left side panel",
+        "left hand panel",
+        "thread list",
+        "list of threads",
+    ),
+    "Details": (
+        "details",
+        "thread details",
+        "details panel",
+        "thread details panel",
+        "details pane",
+        "thread details pane",
+        "right panel",
+        "right pane",
+        "right sidebar",
+        "right side bar",
+        "right side panel",
+        "right hand panel",
+    ),
+}
 PANELS = {
     verb + panel: tuple(
-        f"{verb} {article}{noun}" for article in ("", "the ") for noun in names
+        f"{alias} {article}{noun}"
+        for alias in aliases
+        for article in ("", "the ", "my ")
+        for noun in names
     )
-    for panel, names in (
-        ("Sidebar", ("sidebar", "side bar")),
-        ("Details", ("details", "thread details")),
-    )
-    for verb in ("show", "hide", "toggle")
+    for panel, names in PANEL_NAMES.items()
+    for verb, aliases in PANEL_VERBS.items()
 }
 COMMANDS = {
     **PANELS,
@@ -60,8 +96,9 @@ def request(key: str) -> Message | None:
     if len(key) > 180:
         return None
     phrase = re.sub(r"^(?:(?:could|would|can) you )?(?:please )?", "", key)
+    panel_phrase = phrase.removesuffix(" please").removesuffix(" for me")
     for intent, aliases in COMMANDS.items():
-        if phrase in aliases:
+        if (panel_phrase if intent in PANELS else phrase) in aliases:
             return (
                 {"action": intent}
                 if intent in PANELS or intent == "newThread"

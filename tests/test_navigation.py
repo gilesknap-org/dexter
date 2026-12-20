@@ -39,6 +39,41 @@ def test_router():
     assert Router().route("new thread") is None
 
 
+@pytest.mark.parametrize(
+    ("phrase", "action"),
+    [
+        ("Could you please open the side panel for me?", "showSidebar"),
+        ("Show me my thread list, please.", "showSidebar"),
+        ("Close the left-hand panel", "hideSidebar"),
+        ("Collapse the sidebar", "hideSidebar"),
+        ("Toggle the side pane", "toggleSidebar"),
+        ("Would you bring up the thread details panel?", "showDetails"),
+        ("Expand the right sidebar", "showDetails"),
+        ("Close the right side panel please", "hideDetails"),
+        ("Toggle my details pane", "toggleDetails"),
+    ],
+)
+def test_panel_commands(phrase: str, action: str):
+    assert command(phrase) == {"action": action}
+    assert Router().route(phrase) is None
+    assert command("Dictate literally " + phrase) == {"action": "draft", "text": phrase}
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Don't close the side panel",
+        "Open the side panel component",
+        "Please show me the thread list in the docs",
+        "Hide the right panel and send it",
+        "Toggle the panel",
+        "Close the thread",
+    ],
+)
+def test_panel_dictation(phrase: str):
+    assert command(phrase) == {"action": "draft", "text": phrase}
+
+
 def test_context():
     nav = Navigator()
     rows = [A, B, C]

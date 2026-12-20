@@ -449,14 +449,16 @@ function execute({
           ? 'button[data-slot="sidebar-trigger"]'
           : 'button[aria-label="Toggle thread details panel"]',
       );
-      const pressed = button.getAttribute("aria-pressed");
-      if (!["true", "false"].includes(pressed))
-        throw Error("Unknown panel state");
-      if (
-        panel[1] === "toggle" ||
-        (panel[1] === "show") !== (pressed === "true")
-      )
+      if (panel[1] === "toggle") {
         button.click();
+        return;
+      }
+      const state =
+        button.getAttribute("aria-pressed") ??
+        button.getAttribute("aria-expanded");
+      if (!["true", "false"].includes(state))
+        throw Error("Unknown panel state");
+      if ((panel[1] === "show") !== (state === "true")) button.click();
       return;
     }
     if (action === "inspect" || action === "selectThread") {
