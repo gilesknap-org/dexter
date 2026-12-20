@@ -39,17 +39,46 @@ The CPU runs both models. No model service or API key is needed.
 - Say “next thread”, “previous thread”, “toggle diff”, “scroll down” or
   “scroll up”. Switch with “next tab” or “previous tab”.
 - Say “Tab”, “press Tab” or “hit Tab” by itself to press the Tab key once.
-  In the T3 composer this accepts an available completion. Without a suggestion,
-  the focused control handles Tab normally. “Next tab” still switches browser tabs.
+  In the focused T3 composer this accepts an available completion. Say “send it”
+  to submit it, or with auto send enabled, pause for two seconds. If Tab
+  moves focus or leaves the text unchanged, it starts no countdown.
+  “Next tab” still switches browser tabs.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
-- Other speech goes into an empty T3 composer or appends to Dexter's draft.
+- Other speech appends to the T3 composer, including text you typed yourself.
+  Send and discard then apply to the entire combined prompt.
   Wait until the text appears, review it, then say “send it” by itself.
   “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
   as separate utterances. These only send a Dexter draft in T3. They never
   press Enter in other applications. Say “discard draft” to clear it.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
+
+### T3 composer suggestions
+
+Say each command separately while Dexter is awake. Dexter appends the query
+and lets T3 search the workspace and rank matches.
+
+| Say | Query |
+| --- | --- |
+| “At file router” | `@router` |
+| “At file src forward slash test underscore router dot pie” | `@src/test_router.py` |
+| “Skill PR cycle” | `$pr-cycle` for Codex or `/pr-cycle` for Claude |
+| “Dollar skill PR cycle” or “slash skill PR cycle” | `$pr-cycle` or `/pr-cycle` regardless of model |
+| “Slash plan” | `/plan` |
+
+“Dot py” also works. Dexter infers the provider from the composer model label.
+Use an explicit prefix if Dexter cannot identify the model.
+
+With suggestions open and the composer focused, say “next” or “previous”
+(with or without “option”), then “hit Tab” to accept the highlighted match.
+“Choose two” selects the second result directly. “Cancel” closes the menu
+and leaves the query in place. Outside the menu, “next”, “previous” and
+“choose two” are ordinary dictation. “Next thread” still switches threads.
+
+Opening, navigating and selecting suggestions never starts a send countdown.
+Say “send it” to submit the resulting draft, or continue dictating after the
+menu closes to resume the usual automatic sending rules.
 
 ### Toolbar badges
 

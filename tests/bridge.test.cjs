@@ -11,7 +11,9 @@ function browser(label = "Send message") {
       this[name] = fn;
     },
     checkVisibility: () => true,
-    focus() {},
+    focus() {
+      context.document.activeElement = this;
+    },
     matches: () => true,
     setSelectionRange() {},
   };
@@ -528,4 +530,215 @@ test("disconnect while document verification is in flight invalidates the result
   release();
   await decision;
   assert.deepEqual(b.messages, ["shown:abc", "dismiss:abc"]);
+});
+
+test("append to typed or edited text and track the combined draft", () => {
+  for (const prefix of ["Typed", "Typed  ", "Typed\n"]) {
+    const b = browser();
+    b.editor.value = prefix;
+    b.editor.setSelectionRange = (start, end) => {
+      assert.equal(start, prefix.length);
+      assert.equal(end, prefix.length);
+    };
+    b.run({ action: "draft", text: "more" });
+    assert.equal(
+      b.editor.value,
+      (prefix === "Typed" ? "Typed " : prefix) + "more",
+    );
+    b.run({ action: "send" });
+    assert.equal(b.sent(), 1);
+  }
+});
+
+function completionBrowser(accept) {
+  const b = busyBrowser();
+  b.setLabel("Send message");
+  const c = b.context;
+  Object.assign(c, { AbortController, setTimeout, clearTimeout });
+  b.editor.focus();
+  c.nativePort = {
+    postMessage(key) {
+      if (key === "send-clicked") return;
+      assert.equal(key, "\t");
+      b.editor.keydown({ key: "Tab", isTrusted: true, defaultPrevented: true });
+      accept(b);
+    },
+  };
+  vm.runInContext("port = nativePort", c);
+  c.chrome.scripting.executeScript = async ({ args, func }) => [
+    { documentId: "original", result: await func(...(args || [])) },
+  ];
+  return b;
+}
+
+test("accepted Tab supports manual and automatic send exactly once", async () => {
+  for (const token of [undefined, "completion"]) {
+    const b = completionBrowser(({ editor }) => {
+      setTimeout(() => {
+        editor.value = "Suggested prompt";
+      }, 35);
+    });
+    await b.route({ action: "tabKey", token });
+    assert.equal(await b.context.dexterTab.done, true);
+    if (token) assert.equal(b.badge(), "2s");
+    assert.equal(b.sent(), 0);
+    const send = { action: token ? "autoSend" : "send", token };
+    await b.route(send);
+    b.run(send);
+    assert.equal(b.sent(), 1);
+  }
+});
+
+test("unchanged Tab or lost focus cannot authorize existing text", async () => {
+  for (const accept of [
+    () => {},
+    ({ editor }) => {
+      editor.value = "Changed";
+      editor.blur();
+    },
+  ]) {
+    const b = completionBrowser(accept);
+    b.editor.value = "Unrelated";
+    await b.route({ action: "tabKey", token: "test" });
+    assert.notEqual(b.badge(), "2s");
+    await b.route({ action: "autoSend", token: "test" });
+    b.run({ action: "send" });
+    assert.equal(b.sent(), 0);
+  }
+});
+
+function menuBrowser(model = "GPT-5") {
+  const b = completionBrowser(() => assert.fail("Unexpected native key"));
+  const { document } = b.context;
+  const form = document.querySelector("[data-chat-composer-form]");
+  form.querySelector = (s) =>
+    s === "[data-chat-provider-model-picker]"
+      ? { getAttribute: () => model }
+      : b.editor;
+  b.editor.getAttribute = () => null;
+  const menu = { open: false, selected: 0 };
+  const rows = ["@router.py", "@tests/router.py"].map((name, index) => ({
+    checkVisibility: () => true,
+    getAttribute: (key) =>
+      key === "aria-selected" && String(index === menu.selected),
+    click() {
+      menu.open = false;
+      b.editor.value = b.editor.value.replace(/@router$/, name + " ");
+    },
+  }));
+  const drawer = {
+    checkVisibility: () => menu.open,
+    querySelectorAll: (s) => (s === "[data-composer-item-id]" ? rows : []),
+  };
+  const query = document.querySelector;
+  document.querySelector = (s) =>
+    s === '[data-composer-command-drawer="true"]' ? drawer : query(s);
+  b.context.KeyboardEvent = class {
+    constructor(type, init) {
+      Object.assign(this, { type }, init);
+    }
+  };
+  b.editor.dispatchEvent = ({ type, key }) => {
+    if (type !== "keydown") return;
+    if (key === "Escape") menu.open = false;
+    else if (key === "ArrowDown") menu.selected++;
+    else if (key === "ArrowUp") menu.selected--;
+    else assert.fail(key);
+  };
+  return { ...b, menu, rows };
+}
+
+test("skill prefix follows the current model or requires an explicit override", () => {
+  for (const [model, expected] of [
+    ["GPT-5", "$"],
+    ["Claude Sonnet", "/"],
+    ["Opus", "/"],
+    ["Unknown", ""],
+  ]) {
+    const b = menuBrowser(model);
+    b.run({ action: "skill", text: "pr-cycle" });
+    assert.equal(b.editor.value, expected && expected + "pr-cycle");
+    b.run({ action: "composer", text: "/plan" });
+    assert.ok(b.editor.value.endsWith("/plan"));
+  }
+});
+
+test("T3 suggestion controls use the active or numbered row without auto-send", async () => {
+  for (const choose of [
+    { action: "tabKey", token: "tab" },
+    { action: "draft", option: "2", text: "choose two" },
+  ]) {
+    const b = menuBrowser();
+    b.editor.value = "Review";
+    await b.route({ action: "composer", text: "@router" });
+    b.menu.open = true;
+    for (const option of ["next", "previous", "next"])
+      await b.route({ action: "draft", option, text: option });
+    assert.equal(b.menu.selected, 1);
+    if (choose.option) b.menu.selected = 0;
+    await b.route(choose);
+    assert.equal(b.editor.value, "Review @tests/router.py ");
+    assert.notEqual(b.badge(), "2s");
+    await b.route({ action: "autoSend", token: "tab" });
+    assert.equal(b.sent(), 0);
+    await b.route({ action: "send" });
+    assert.equal(b.sent(), 1);
+  }
+});
+
+test("no send while choosing, cancel keeps text and further dictation resumes sending", async () => {
+  const b = menuBrowser();
+  b.menu.open = true;
+  await b.route({
+    action: "draft",
+    text: "Keep this draft here",
+    token: "old",
+  });
+  assert.notEqual(b.badge(), "2s");
+  await b.route({ action: "autoSend", token: "old" });
+  assert.equal(b.sent(), 0);
+  assert.ok(
+    b.run({ action: "draft", option: "3", text: "choose three" }).failure,
+  );
+  b.rows.length = 0;
+  assert.ok(b.run({ action: "tabKey" }).failure);
+  await b.route({ action: "cancel" });
+  assert.equal(b.menu.open, false);
+  await b.route({ action: "draft", option: "next", text: "Next." });
+  assert.equal(b.editor.value, "Keep this draft here Next.");
+  await b.route({
+    action: "draft",
+    text: "Continue with the review",
+    token: "new",
+  });
+  assert.equal(b.badge(), "2s");
+  await b.route({ action: "autoSend", token: "new" });
+  assert.equal(b.sent(), 1);
+});
+
+test("menu guards reject stale selections and a countdown that predates the drawer", async () => {
+  const b = menuBrowser();
+  await b.route({ action: "draft", text: "Review @router", token: "old" });
+  b.menu.open = true;
+  assert.ok(b.run({ action: "autoSend", token: "old" }).failure);
+  b.context.document.activeElement = null;
+  assert.ok(b.run({ action: "tabKey" }).failure);
+  b.editor.focus();
+  b.rows[0].click = () => {
+    b.editor.value = "Other thread";
+    b.context.location.href = "/thread/2";
+  };
+  b.run({ action: "tabKey" });
+  assert.ok(b.run({ action: "send" }).failure);
+  assert.equal(b.sent(), 0);
+});
+
+test("cancel dismisses Vimium hints even with a blurred drawer", () => {
+  const b = menuBrowser();
+  b.context.document.activeElement = { matches: () => false };
+  for (const open of [false, true]) {
+    b.menu.open = open;
+    b.context.dexterHints = { url: b.context.location.href, time: Date.now() };
+    assert.equal(b.run({ action: "cancel" }), "!");
+  }
 });
