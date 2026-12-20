@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from .intent import Resolver
 
 import httpx
+from rapidfuzz.fuzz import ratio
 
 Message = dict[str, str]
 PANELS = {
@@ -26,6 +27,10 @@ PANELS = {
     )
     for verb in ("show", "hide", "toggle")
 }
+PANELS["showDetails"] += ("open thread details", "open the thread details")
+PANELS["showSidebar"] += ("open sidebar", "open the sidebar")
+PANELS["hideSidebar"] += ("close sidebar", "close the sidebar")
+PANELS["hideDetails"] += ("close thread details", "close the thread details")
 COMMANDS = {
     **PANELS,
     "newThread": (
@@ -70,54 +75,219 @@ def non_chat_destination(key: str) -> bool:
     )
 
 
-def request(key: str) -> Message | None:
-    if len(key) > 180:
-        return None
-    phrase = re.sub(r"^(?:(?:could|would|can) you )?(?:please )?", "", key)
+# Only these actions may be inferred from spelling similarity.
+SAFE = {
+    **PANELS,
+    "next": ("next thread",),
+    "previous": ("previous thread", "prior thread"),
+    "nextTab": ("next tab",),
+    "prevTab": ("previous tab", "prior tab"),
+    "up": ("scroll up",),
+    "down": ("scroll down",),
+    "hints": ("show links", "show hints"),
+    "diff": ("show changes", "toggle diff"),
+    "back": COMMANDS["back"],
+    "forward": COMMANDS["forward"],
+    "recent": (*COMMANDS["recent"], "latest thread", "last active thread"),
+}
+MOVE = r"(?:switch|jump|move|take me|go|bring me) (?:back )?to"
+OPEN = rf"(?:{MOVE}|bring up|open|show me)"
+Trace = dict[str, str | float]
+
+
+def conversational(key: str) -> str:
+    phrase = re.sub(
+        r"^(?:(?:um|uh|okay|ok) )?(?:please )?"
+        r"(?:(?:could|would|can|will) you )?(?:please )?",
+        "",
+        key,
+    )
+    phrase = re.sub(r" (?:please|thanks|thank you)$", "", phrase)
+    return re.sub(r"\bt (?:three|3)\b", "t3", phrase)
+
+
+def action(intent: str) -> Message:
+    if intent in {"back", "forward", "recent", "current", "working", "input"}:
+        return {"action": "inspect", "intent": intent}
+    return {"action": intent}
+
+
+def rank(phrase: str) -> list[tuple[float, str]]:
+    # Compare each action's best alias, so near-identical aliases don't tie.
+    return sorted(
+        (
+            (max(ratio(phrase, alias) for alias in aliases), intent)
+            for intent, aliases in SAFE.items()
+        ),
+        reverse=True,
+    )
+
+
+def request(
+    key: str, trace: Trace | None = None, *, hybrid: bool = False
+) -> Message | None:
+    phrase = conversational(key)
+    # Speech recognition can split “switch thread to <title>” at “two”.
+    phrase = re.sub(r"^switch thread (?:to|two) (?=\S)", "switch to thread ", phrase)
+    if trace is not None:
+        trace.update(normalized=phrase, match="pattern")
     for intent, aliases in COMMANDS.items():
         if phrase in aliases:
-            return (
-                {"action": intent}
-                if intent in PANELS or intent == "newThread"
-                else {"action": "inspect", "intent": intent}
-            )
+            return action(intent)
     if re.fullmatch(r"choose thread (one|two|three|four|five|[1-5])", phrase):
         return {"action": "inspect", "intent": phrase}
-    move = re.fullmatch(
-        r"(?:switch to|jump to|take me (?:back )?to|go (?:back )?to|bring up"
-        r"|open|show me) (?:the )?(.+)",
-        phrase,
+
+    move = re.fullmatch(rf"({OPEN}) (?:the )?(.+)", phrase)
+    subject = move[2] if move else phrase
+    # “Last” can mean the last visit or the most recent activity. Do not
+    # let spelling similarity to “latest” silently choose a destination.
+    if re.fullmatch(r"(?:t3 )?last (?:t3 )?thread", subject):
+        return {
+            "action": "feedback",
+            "text": "Say Go back for the last visit or Latest thread "
+            "for recent activity.",
+        }
+    relative = re.fullmatch(
+        r"(?:t3 )?(next|previous|prior|most recent|most recently active|latest"
+        r"|last active) (?:t3 )?(thread|tab)",
+        subject,
     )
-    if not move:
+    if relative:
+        subject = " ".join(relative.groups())
+    for intent, aliases in SAFE.items():
+        if subject in aliases and (not move or relative):
+            return action(intent)
+
+    # A bare suffix ("worker thread") often refers to code. Require T3
+    # context there. Allow unmarked titles after explicit movement verbs.
+    incomplete = {"named", "called", "about", "where", "working on"}
+    if move:
+        suffix = re.fullmatch(r"(t3 )?(.+?)( t3)? thread", subject)
+        title = re.fullmatch(r"(t3 )?thread (called |named )?(.+)", subject)
+        if title:
+            target = title[3]
+            explicit = title[1] or title[2]
+            if not explicit and not target.startswith(
+                ("about ", "where ", "working on ")
+            ):
+                # Unmarked titles share a prefix with coding instructions.
+                # Leave uncertain text editable and require an explicit send.
+                if target not in incomplete and (
+                    move[1] in ("show me", "bring up")
+                    or len(target.split()) > 5
+                    or re.search(r"\b(?:and|or|then|in|for|instead|with)\b", target)
+                    or re.match(
+                        r"(?:local|safety|safe|pool|implementation|synchronization"
+                        r"|based|per|dump|creation|s|handling)\b",
+                        target,
+                    )
+                ):
+                    return {"action": "draft", "text": key}
+            if target not in incomplete and len(phrase) <= 180:
+                result = {"action": "inspect", "intent": "find", "target": target}
+                if title[2]:
+                    result["named"] = "yes"
+                return result
+        elif suffix and (suffix[1] or suffix[3]) and len(phrase) <= 180:
+            return {"action": "inspect", "intent": "find", "target": suffix[2]}
+
+    if move and re.fullmatch(
+        r"(?:a |an )?(?:main|worker|render|ui|background|current|separate) thread",
+        subject,
+    ):
         return None
-    subject = move[1]
-    # A suffix such as "worker thread" commonly refers to code. Require
-    # explicit T3 context here, except for established relative commands.
-    suffix = re.fullmatch(r"(t3 )?(.+?)( t3)? thread", subject)
-    if suffix and not subject.startswith(("thread ", "t3 thread ")):
-        target = suffix[2]
-        if target in ("next", "previous"):
-            return {"action": target}
-        if target in ("most recent", "most recently active", "latest", "last active"):
-            return {"action": "inspect", "intent": "recent"}
-        if not (suffix[1] or suffix[3]):
-            return None
-    else:
-        match = re.fullmatch(r"(t3 )?thread (called |named )?(.+)", subject)
-        if not match:
-            return None
-        target = match[3]
-        if not match[1] and not match[2]:
-            if not target.startswith(("about ", "where ", "working on ")):
-                return None
-        if match[2]:
-            return {
-                "action": "inspect",
-                "intent": "find",
-                "target": target,
-                "named": "yes",
-            }
-    return {"action": "inspect", "intent": "find", "target": target}
+    # “Tag” is valid coding vocabulary and a possible mishearing of “tab”.
+    # Keep the words for manual submission without switching tabs.
+    if move and re.fullmatch(r"(?:next|previous|prior) tag", subject):
+        return {"action": "draft", "text": key}
+    if move and re.fullmatch(r"(?:threads|tabs?) .+", subject):
+        # Plural “threads” is also a strong spelling match for “thread”.
+        # Keep prose out of fuzzy matching and the optional classifier.
+        return {"action": "draft", "text": key}
+    if fuzzy := approximate(subject, bool(move), trace):
+        return fuzzy
+    # A damaged thread marker is enough to hold the utterance, never
+    # enough to select a title or pass its contents to a classifier.
+    marker = subject.removeprefix("t3 ").partition(" ")[0]
+    if (
+        (move and (ratio(marker, "thread") >= 88 or marker in {"tab", "tabs"}))
+        or re.fullmatch(
+            r"(?:choose|switch|jump|move) (?:the )?(?:t3 )?(?:threads?|tabs?)"
+            r"(?: (?:number )?(?:[0-9]+|one|two|three|four|five|six"
+            r"|seven|eight|nine|ten))?",
+            phrase,
+        )
+        or re.fullmatch(
+            r"(?:next|previous|prior|another|different|latest) (?:threads?|tabs?)"
+            r"(?: or (?:next|previous|prior) (?:thread|tab))?",
+            subject,
+        )
+        or (
+            move
+            and re.fullmatch(r"(?:\w+ ){1,3}tab", subject)
+            and move[1] not in {"show me", "bring up"}
+        )
+        or (
+            move
+            and re.fullmatch(
+                r"(?:t3 |a )?(?:next|previous|different|another|last|first|other)"
+                r"(?: (?:thread|tab))?",
+                subject,
+            )
+        )
+    ):
+        return {
+            "action": "feedback",
+            "text": "Say next tab, previous thread or switch to thread named "
+            "followed by the title. For text say Dictate literally.",
+        }
+    # A suffix alone cannot distinguish a thread title from a coding request.
+    if (
+        not hybrid
+        and move
+        and subject.endswith(" thread")
+        and move[1] not in {"show me", "bring up"}
+    ):
+        return {"action": "draft", "text": key}
+    return None
+
+
+def approximate(phrase: str, moving: bool, trace: Trace | None) -> Message | None:
+    # Score the whole command, never a substring of a longer prompt.
+    if phrase in {"show lines", "show files", "show tests", "show logs"}:
+        return None
+    if len(phrase) > 48 or re.search(r"\b(?:and|or|then|not)\b", phrase):
+        return None
+    (best, intent), (second, _), *_ = rank(phrase)
+    if best < 84 or (
+        moving and intent not in {"next", "previous", "nextTab", "prevTab", "recent"}
+    ):
+        return None
+    alias = max(SAFE[intent], key=lambda name: ratio(phrase, name))
+    parts = phrase.split()
+    expected = alias.split()
+    if len(parts) != len(expected) or parts[0][0] != expected[0][0]:
+        return None
+    # Similarity across a long phrase can hide a different short word
+    # ("previous tag" vs "previous tab"). Keep short tokens exact.
+    if any(
+        (len(word) <= 3 and word != heard) or ratio(word, heard) < 75
+        for word, heard in zip(expected, parts, strict=True)
+    ):
+        return None
+    if trace is not None:
+        trace.update(
+            match="fuzzy",
+            candidate=alias,
+            confidence=round(best, 1),
+            margin=round(best - second, 1),
+        )
+    if best >= 88 and best - second >= 6:
+        return action(intent)
+    return {
+        "action": "feedback",
+        "text": f"Did you mean “{alias}”? Repeat it or say Dictate literally.",
+    }
 
 
 @dataclass(frozen=True)
@@ -331,6 +501,23 @@ class Navigator:
                     for row in rows
                     if set(literal.split()) <= set(words(row.title).split())
                 ]
+            if not matches and len(literal) >= 4:
+                scored = [
+                    (
+                        max(
+                            ratio(literal, words(r.title)),
+                            ratio(literal, words(r.name)),
+                        ),
+                        r,
+                    )
+                    for r in rows
+                ]
+                matches = [
+                    r
+                    for score, r in sorted(scored, key=lambda pair: -pair[0])
+                    if score >= 78
+                ]
+                confirm = True
             if not matches and self.port:
                 matches = asyncio.run(
                     asyncio.wait_for(infer(self.port, target, rows), 4)

@@ -45,12 +45,28 @@ The CPU runs both models. No model service or API key is needed.
   “Next tab” still switches browser tabs.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
-- Other speech appends to the T3 composer, including text you typed yourself.
+- Say “open palette” in T3, pause until the search field has focus, then
+  say “open issues”. “Please open the palette” and a transcription of
+  “open pallet” also work. Say “select that” to accept the highlighted result.
+  Use “arrow down” or “arrow up” to change the highlight first.
+- In the Issues search box, dictate a query, then say “apply search”.
+  Say “Tab” until the desired GitHub issue row has keyboard focus, then
+  “select that” or “go with this issue”. These phrases all act on the
+  focused T3 control. They never send the chat draft.
+- Ordinary dictation goes into the focused text field on any regular HTTP or
+  HTTPS page, including search boxes, textareas and rich-text editors.
+  It inserts at the caret or replaces selected text without starting auto send.
+  The page receives that text immediately. Check focus before speaking.
+  Password fields, terminal helpers and cross-origin frames are excluded.
+  Send and discard are blocked while another text field has focus.
+- Otherwise, speech appends to the T3 composer, including text you typed yourself.
   Send and discard then apply to the entire combined prompt.
   Wait until the text appears, review it, then say “send it” by itself.
   “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
   as separate utterances. These only send a Dexter draft in T3. They never
-  press Enter in other applications. Say “discard draft” to clear it.
+  press Enter in other applications. Say **“Cancel”**, “cancel draft”, “clear draft” or “discard draft”
+  to clear the unchanged Dexter draft. “Cancel” dismisses an active shortcut
+  confirmation or link hints first. Say “cancel send” to keep the text.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
@@ -106,7 +122,10 @@ Combine Control, Alt and Shift with a letter, digit, F1–F12 or named key.
 Examples include “Control C”, “Alt X”, “Control Shift P” and “Shift Tab”.
 Say “Space”, “Escape”, “Backspace”, “Arrow down”, “Page up” or “Page down”
 on their own. Prefix single letters, digits, Home, End and Delete with “press”.
-“Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
+Say **“Enter”** alone to press the actual Enter key once. Check focus first.
+It can accept a palette result, open a focused issue, insert a newline,
+submit a form, send a prompt or run a terminal command. It bypasses Dexter’s
+draft checks. “Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
 
 Keep Chrome focused. Dexter uses a Linux virtual keyboard, so desktop shortcuts
 can take precedence over the web page. A keyboard edit can invalidate automatic
@@ -181,6 +200,14 @@ Use `uv run dexter simulate` (one utterance per line) or `uv run dexter listen`
 (microphone) to print actions without controlling Chrome. Run `uv run pytest`,
 `uv run pyright src tests` and `node --test tests/bridge.test.cjs` for checks.
 
+For an offline routing trace, run `uv run dexter diagnose` and type one
+utterance per line. It starts awake with automatic sending enabled in memory
+and uses default phrases. Each JSON line shows the normalized phrase, match
+method and decision, including any thread target or potential automatic
+send. Fuzzy matches also show the candidate, similarity out of 100 and gap
+to the next distinct action. No microphone, models, browser or keyboard
+are used. An inspect decision needs the live sidebar to resolve a title.
+
 ## Local T3 conversation
 
 Wake Dexter in a focused English T3 tab. Pause between requests. The Chrome
@@ -190,21 +217,41 @@ not answer or run a tool. Try these requests.
 - “Show the sidebar”, “hide thread details”, “toggle the sidebar” or
   “open a new thread”. New thread clicks T3's main sidebar button and uses its
   configured default project behaviour.
-- “Switch to the Release T3 thread” or “switch to thread named Speech in Dexter”.
+- “Switch to thread Dexter PR Manager”, “switch thread to Dexter PR Manager”,
+  “switch to the Release T3 thread”
+  or “switch to thread named Speech in Dexter”.
   The latter includes the displayed project name.
 - “Take me back to the thread about microphone latency” searches for
   “microphone latency”. If that fails, the optional local model sees the
   full description, including “about”. Descriptions require a numbered
   choice even when just one row matches.
 - “Most recently active thread” picks the shortest displayed age among
-  other rows. “Go back” and “go forward” follow up to 50 active threads
+  other rows. “Last thread” asks you to clarify whether you mean “go back”
+  or “latest thread”. “Go back” and “go forward” follow up to 50 active threads
   observed during sidebar requests in this document. A manual visit between
   requests may be missed. Switching documents resets this history.
 - “Which threads are busy?” looks for Working, Goal and Setting up.
   “Which threads need input?” looks for Input, Approval and Needs you.
   Waiting alone doesn't establish that a human must act.
 
-Use “called”, “named” or “T3” for a title, as in “switch to the thread called main”.
+Try “could you please switch to the previous tab?” or “next thread please”.
+Dexter strips conversational wording for navigation only. For short navigation
+commands it also checks spelling locally with RapidFuzz. It requires at least
+88/100 similarity and a six-point lead over the next action. Close calls
+ask you to repeat the command. “Go to previous tag” stays in the draft
+without arming auto-send because “tag” could be a misheard “tab”.
+Short unsupported destinations such as “open the settings tab” receive
+guidance. “Go to thread two” looks for a title, while “choose thread two”
+selects a numbered suggestion. Keyboard shortcuts, sending, discarding,
+selecting a result and creating a thread never use spelling correction.
+
+For titles longer than five words, titles with connecting words like “and”
+or “in”, or titles that sound like code, use “switch to the thread called …”
+followed by the full title. Dexter keeps ambiguous requests like “open
+thread dump file” or “switch to tabs instead of spaces” as editable text
+without starting auto-send. The same applies to ambiguous wording like
+“move to the GPU thread”. Say “switch to thread GPU” to navigate or
+“send it” to submit the draft.
 “Go back to thread safety” stays in your prompt.
 “Switch to the main thread”, “what is running?” and “show me the one where
 the tests fail” remain ordinary prompts. To dictate an exact command, say
@@ -219,16 +266,21 @@ that utterance. Repeat the command
 after the prompt closes. “Confirm” cannot choose a thread, and opening a
 shortcut prompt clears the displayed thread choices.
 
-Read the answer in T3. For duplicates, partial names, tied ages and model
+Read the answer in T3. For duplicates, partial names, spelling matches, tied ages and model
 suggestions, say “choose thread one” through “choose thread five” within
 30 seconds. Repeat with a more specific name if the right choice is missing.
 Only a unique exact name, history destination, unique recent result or
 explicit choice can directly select a row. Ordinary coding requests such
 as “implement a thread switcher” remain dictation. Use the forms above.
-Unrecognised phrasing may become a prompt, especially with auto-send on.
+Recognised incomplete requests such as “switch to thread” display guidance
+and cancel pending sends. Other unrecognised phrasing may still become a
+prompt, especially with auto-send on.
 
-Opening a thread requires resolving visible composer text first. Navigation
-interrupts automatic and deferred submission. Switching while an attachment
+You can switch threads or start a new one with an unsent draft. T3 manages
+each thread’s draft. Dexter leaves the content alone, cancels automatic and
+deferred sends and forgets its permission to send or discard that draft.
+When you return, review the text and say “Enter” to submit it directly or
+dictate more to resume guarded sending. Switching while an attachment
 is being prepared is best avoided because attachment-only drafts may not
 be detectable. Dexter checks the document, URL, selected row and sidebar
 again before clicking. A change to relative age alone cancels a most-recent

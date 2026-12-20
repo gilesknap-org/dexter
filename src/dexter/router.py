@@ -24,6 +24,13 @@ WORDS: dict[str, str] = dict(
 )
 WORDS.update(alfa="a", juliett="j", whisky="w")
 
+PALETTE = (
+    "open palette",
+    "open the palette",
+    "open command palette",
+    "open the command palette",
+)
+
 # One vocabulary for routing and for the spoken help panel.
 GROUPS = {
     "Phrase help": {
@@ -46,7 +53,7 @@ GROUPS = {
             "press enter",
         ),
         "hold": ("wait", "hold on", "cancel send", "don't send yet"),
-        "discard": ("discard draft",),
+        "discard": ("discard draft", "cancel draft", "clear draft"),
     },
     "Automatic sending": {
         "autoOn": (
@@ -71,11 +78,13 @@ GROUPS = {
         ),
     },
     "T3 navigation": {
+        "acceptSelection": ("select that", "go with this issue", "apply search"),
         "next": ("next thread",),
         "previous": ("previous thread",),
         "diff": ("show changes", "toggle diff"),
     },
     "Chrome and Vimium": {
+        "enterKey": ("enter",),
         "tabKey": ("tab", "press tab", "hit tab"),
         "up": ("scroll up",),
         "down": ("scroll down",),
@@ -169,12 +178,20 @@ class Router:
         groups = {"Listening": [wake, [self.sleep]]}
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
+        groups["T3 prompts"].append(
+            ["Cancel (clear draft)", "Cancel send (keep draft)"]
+        )
         groups["T3 prompts"].append(["Dictate literally … (manual send)"])
+        groups["T3 navigation"].append(list(PALETTE))
         groups["T3 navigation"].extend(
             [list(v[:1]) for v in navigation.COMMANDS.values()]
         )
         groups["T3 navigation"].append(
-            ["Switch to thread named …", "Take me to the thread about …"]
+            [
+                "Switch to thread …",
+                "Switch to thread named …",
+                "Take me to the thread about …",
+            ]
         )
         groups["T3 navigation"].append(
             ["Choose thread one", "Choose thread two (up to five)"]
@@ -220,8 +237,12 @@ class Router:
                 return False
         return False
 
-    def route(self, text: str) -> dict[str, str] | None:
+    def route(
+        self, text: str, trace: navigation.Trace | None = None
+    ) -> dict[str, str] | None:
         key = normalize(text)
+        if trace is not None:
+            trace.update(normalized=key, match="exact")
         if response := self.shortcuts.speech(key):
             return response
         if self.awake and (
@@ -229,6 +250,8 @@ class Router:
                 r"^\s*dictate\s+literally\b[,:.?!]?\s+(.+)", text, re.I | re.S
             )
         ):
+            if trace is not None:
+                trace["match"] = "literal"
             return {"action": "draft", "text": literal[1].strip()}
         if (
             self.hybrid
@@ -256,6 +279,13 @@ class Router:
             return None
         if key == "confirm":
             return {"action": "dismiss"}
+        # Repeated cancellation in one breath is still a single command.
+        if re.fullmatch(r"cancel(?: cancel)+", key):
+            key = "cancel"
+        elif re.fullmatch(
+            r"(?:(?:cancel|clear|discard) draft )+(?:cancel|clear|discard) draft", key
+        ):
+            key = "discard draft"
         if command := COMMANDS.get(key):
             if command == "help":
                 return self.help_message()
@@ -266,6 +296,12 @@ class Router:
             return {"action": command}
         if query := composer_query(key, text):
             return query
+        # Normalize only this navigation command, never arbitrary key chords.
+        palette = re.sub(r" pallet$", " palette", navigation.conversational(key))
+        if palette in PALETTE:
+            if trace is not None and key != palette:
+                trace.update(normalized=palette, match="pattern")
+            key = "control k"
         if chord := parse_chord(key):
             return self.shortcuts.request(chord)
         if key.startswith("click "):
@@ -276,7 +312,15 @@ class Router:
             ):
                 return {"action": "click", "text": hint}
             return {"action": "unknown"}
-        if local := navigation.request(key):
+        option = menu_option(key)
+        nav_key = key.removeprefix(prefix)
+        if normalize(self.wake) == "hey dexter":
+            nav_key = nav_key.removeprefix("dexter ")
+        if not option and (
+            local := navigation.request(nav_key, trace, hybrid=self.hybrid)
+        ):
+            if local["action"] == "draft":
+                local["text"] = text.strip()
             if self.hybrid and local.get("intent") == "find":
                 local["keywords"] = "yes"
             return local
@@ -289,10 +333,14 @@ class Router:
         ):
             action = self.classify(text)
             if action in ACTIONS:
+                if trace is not None:
+                    trace["match"] = "classifier"
                 return {"action": action}
+        if trace is not None:
+            trace["match"] = "menu" if option else "dictation"
         draft = {"action": "draft", "text": text.strip()}
         # Only the focused browser knows whether suggestions are open.
-        if option := menu_option(key):
+        if option:
             draft["option"] = option
         coding = self.hybrid and coding_request(key)
         if (
