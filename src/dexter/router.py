@@ -6,6 +6,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import navigation
 from .claude import ACTIONS, candidate
 from .keys import Shortcuts, parse_chord
 
@@ -124,6 +125,15 @@ class Router:
         groups = {"Listening": [wake, [self.sleep]]}
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
+        groups["T3 navigation"].extend(
+            [list(v[:1]) for v in navigation.COMMANDS.values()]
+        )
+        groups["T3 navigation"].append(
+            ["Switch to thread named …", "Take me to the thread about …"]
+        )
+        groups["T3 navigation"].append(
+            ["Choose thread one", "Choose thread two (up to five)"]
+        )
         groups["Chrome and Vimium"].append(["click Delta Foxtrot (DF)"])
         groups["Keyboard"] = [
             ["Control C", "Control X", "Control V", "Control Z"],
@@ -200,6 +210,8 @@ class Router:
             ):
                 return {"action": "click", "text": hint}
             return {"action": "unknown"}
+        if local := navigation.request(key):
+            return local
         if self.classify and len(text) <= 160 and candidate(key):
             action = self.classify(text)
             if action in ACTIONS:

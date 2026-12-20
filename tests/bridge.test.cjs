@@ -399,6 +399,7 @@ function promptBrowser() {
   c.document.createElement = (tag) => {
     const node = {
       append() {},
+      style: {},
       attachShadow() {
         return this;
       },
@@ -528,4 +529,189 @@ test("disconnect while document verification is in flight invalidates the result
   release();
   await decision;
   assert.deepEqual(b.messages, ["shown:abc", "dismiss:abc"]);
+});
+
+function sidebar(b = busyBrowser()) {
+  const messages = [],
+    clicks = [];
+  const c = b.context;
+  c.port = { postMessage: (m) => messages.push(m) };
+  vm.runInContext("port=globalThis.port", c);
+  b.editor.querySelector = () => null;
+  function button(name) {
+    return {
+      pressed: "false",
+      closest: () => null,
+      checkVisibility: () => true,
+      getAttribute(attr) {
+        return attr === "aria-pressed" ? this.pressed : null;
+      },
+      click() {
+        clicks.push(name);
+        this.pressed = String(this.pressed !== "true");
+      },
+    };
+  }
+  function row(id, title, status, current) {
+    return {
+      ...button(id),
+      dataset: { sidebarRow: id },
+      title,
+      getAttribute(attr) {
+        return {
+          "aria-label": [this.title, status, "Dexter"].join(", "),
+          "aria-current": current ? "page" : null,
+        }[attr];
+      },
+      querySelector(selector) {
+        if (selector === "span.text-start.text-sm")
+          return { firstChild: { textContent: this.title } };
+        if (selector === "span.tabular-nums") return { textContent: "2m" };
+        return null;
+      },
+    };
+  }
+  const rows = [
+    row("one", "Build, test", "Working", true),
+    row("two", "Speech", "Input", false),
+  ];
+  const selectors = {
+    '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]':
+      rows,
+    'button[data-slot="sidebar-trigger"]': [button("sidebar")],
+    'button[aria-label="Toggle thread details panel"]': [button("details")],
+    '[data-app-sidebar] button[aria-label="New thread"]': [button("new")],
+  };
+  c.document.querySelectorAll = (s) => selectors[s] || [];
+  return { ...b, messages, clicks, rows };
+}
+test("T3 panel state and new thread use scoped controls", async () => {
+  const b = sidebar();
+  for (const action of [
+    "showSidebar",
+    "showSidebar",
+    "hideSidebar",
+    "toggleDetails",
+    "showDetails",
+    "newThread",
+  ])
+    await b.route({ action });
+  assert.deepEqual(b.clicks, ["sidebar", "sidebar", "details", "new"]);
+});
+test("T3 sidebar selection uses a single fresh, document-bound request", async () => {
+  const b = sidebar();
+  const request = "request";
+  const selection = { action: "selectThread", request, id: "two" };
+  await b.route({ action: "inspect", request });
+  assert.deepEqual(JSON.parse(JSON.stringify(b.messages[0].rows[0])), {
+    id: "one",
+    title: "Build, test",
+    project: "Dexter",
+    status: "Working",
+    age: "2m",
+    current: true,
+  });
+  await b.route(selection);
+  await b.route(selection);
+  assert.deepEqual(b.clicks, ["two"]);
+  await b.route({ action: "inspect", request });
+  b.rows[1].title = "Changed";
+  await assert.rejects(b.route(selection), /Sidebar changed/);
+  await b.route({ action: "inspect", request });
+  b.context.interrupt();
+  await b.route(selection);
+  assert.deepEqual(b.clicks, ["two"]);
+});
+test("navigation cancels pending sends and protects the draft", async () => {
+  for (const busy of [true, false]) {
+    const b = sidebar();
+    await b.route({ action: "draft", text: "Keep me", token: "revision" });
+    if (busy) await b.route({ action: "autoSend", token: "revision" });
+    await b.route({ action: "inspect", request: "q" });
+    await assert.rejects(
+      b.route({ action: "selectThread", request: "q", id: "two" }),
+      /draft/,
+    );
+    await assert.rejects(b.route({ action: "newThread" }), /draft/);
+    b.setLabel("Send message");
+    await b.tick();
+    await b.route({ action: "autoSend", token: "revision" });
+    assert.equal(b.sent(), 0);
+    assert.equal(b.editor.value, "Keep me");
+    assert.deepEqual(b.clicks, []);
+  }
+});
+
+test("a numbered choice needs the displayed question in the same thread", async () => {
+  const b = sidebar(),
+    document = b.context.document;
+  const box = { style: {}, setAttribute() {}, remove() {} };
+  document.createElement = () => box;
+  document.body = {
+    append(node) {
+      assert.equal(node, box);
+    },
+  };
+  await b.route({ action: "inspect", request: "q" });
+  await b.route({
+    action: "notice",
+    request: "q",
+    text: "Choose thread one",
+    choices: "yes",
+  });
+  assert.equal(box.textContent, "Choose thread one");
+  await b.route({ action: "inspect", request: "pick", choice: "q" });
+  await b.route({ action: "selectThread", request: "pick", id: "two" });
+  await assert.rejects(
+    b.route({ action: "inspect", request: "again", choice: "q" }),
+    /Repeat thread request/,
+  );
+  assert.deepEqual(b.clicks, ["two"]);
+});
+
+test("a shortcut prompt invalidates both outstanding and displayed thread choices", async () => {
+  for (const displayed of [true, false]) {
+    const b = sidebar(promptBrowser());
+    await b.route({ action: "inspect", request: "query" });
+    const answer = {
+      action: "notice",
+      request: "query",
+      choices: "yes",
+      text: "Choose thread one",
+    };
+    if (displayed) await b.route(answer);
+    await b.show();
+    await b.route(answer);
+    await b.route({ action: "selectThread", request: "query", id: "two" });
+    await b.route({ action: "confirm", request: "query" });
+    assert.equal(b.badge(), "CFM");
+    assert.equal(b.messages.at(-1), "shown:abc");
+    await b.route({ action: "dismiss", request: "abc" });
+    await assert.rejects(
+      b.route({ action: "inspect", choice: "query", request: "choice" }),
+      /Repeat thread request/,
+    );
+    assert.deepEqual(b.clicks, []);
+    assert.equal(b.messages.includes("approve:abc"), false);
+  }
+});
+
+test("delayed navigation cannot bypass focus or cancel a newer pending send", async () => {
+  const b = sidebar();
+  const reply = { action: "selectThread", request: "old", id: "two" };
+  await b.route({ action: "inspect", request: "old" });
+  b.context.document.hasFocus = () => false;
+  await assert.rejects(b.route(reply), /Focus Chrome/);
+  b.context.document.hasFocus = () => true;
+  await b.route({ action: "inspect", request: "old" });
+  b.editor.value = "Typed manually";
+  await assert.rejects(b.route(reply), /draft/);
+  b.editor.value = "";
+  await b.route({ action: "inspect", request: "old" });
+  await b.route({ action: "draft", text: "A fresh draft", token: "new" });
+  await b.route(reply);
+  assert.equal(b.badge(), "4s");
+  assert.deepEqual(b.clicks, []);
+  assert.equal(b.sent(), 0);
+  await b.route({ action: "hold" });
 });

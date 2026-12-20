@@ -152,6 +152,95 @@ Use `uv run dexter simulate` (one utterance per line) or `uv run dexter listen`
 (microphone) to print actions without controlling Chrome. Run `uv run pytest`,
 `uv run pyright src tests` and `node --test tests/bridge.test.cjs` for checks.
 
+## Local T3 conversation
+
+Wake Dexter in a focused English T3 tab. Pause between requests. The Chrome
+worker reads the rendered sidebar on demand, so a busy coding agent need
+not answer or run a tool. Try these requests.
+
+- “Show the sidebar”, “hide thread details”, “toggle the sidebar” or
+  “new thread”. New thread clicks T3's main sidebar button and uses its
+  configured default project behaviour.
+- “Switch to the Release thread” or “switch to thread Speech in Dexter”.
+  The latter includes the displayed project name.
+- “Take me back to the one about microphone latency” uses the optional
+  local model below when literal matching can't find a thread.
+- “Most recently active thread” picks the shortest displayed age among
+  other rows. “Go back” and “go forward” follow up to 50 active threads
+  observed during sidebar requests in this document. A manual visit between
+  requests may be missed. Switching documents resets this history.
+- “Which threads are busy?” looks for Working, Goal and Setting up.
+  “Which threads need input?” looks for Input, Approval and Needs you.
+  Waiting alone doesn't establish that a human must act.
+
+A shortcut confirmation takes priority. While it is open, saying a navigation
+command cancels the shortcut and consumes that utterance. Repeat the command
+after the prompt closes. “Confirm” cannot choose a thread, and opening a
+shortcut prompt clears the displayed thread choices.
+
+Read the answer in T3. For duplicates, partial names, tied ages and model
+suggestions, say “choose thread one” through “choose thread five” within
+30 seconds. Repeat with a more specific name if the right choice is missing.
+Only a unique exact name, history destination, unique recent result or
+explicit choice can directly select a row. Ordinary coding requests such
+as “implement a thread switcher” remain dictation. Use the forms above.
+Unrecognised phrasing may become a prompt, especially with auto-send on.
+
+Opening a thread requires resolving visible composer text first. Navigation
+interrupts automatic and deferred submission. Switching while an attachment
+is being prepared is best avoided because attachment-only drafts may not
+be detectable. Dexter checks the document, URL, selected row and sidebar
+again before clicking. If the page changes, repeat the request.
+
+The selectors target T3 0.1.17. Expand the relevant projects first. Only
+rendered rows are available, up to 100 rows and a bounded snapshot size.
+Custom layouts, hidden fields, translated labels, and project names identical
+to status labels can affect results. Recent activity uses relative labels
+such as now, 2m, 1h, 3d and 1w and ignores unknown ages. Status reports are
+limited to those rows. Simulation prints requests
+without inspecting a browser.
+
+### Optional local description matching
+
+With an existing llama.cpp server build and an instruction-tuned GGUF,
+try a 4–8B model such as Qwen2.5-7B-Instruct Q4_K_M. For an RTX 3090 use
+a CUDA build and run the server separately on loopback.
+
+```sh
+llama-server -m /path/to/Qwen2.5-7B-Instruct-Q4_K_M.gguf \
+  --alias local --host 127.0.0.1 --port 8091 -c 8192 -ngl 99
+```
+
+Use `-ngl 0` for CPU inference. In another shell enable the local resolver
+and restart Dexter after reloading the unpacked extension.
+
+```sh
+mkdir -p ~/.config/dexter
+printf '8091\n' > ~/.config/dexter/llama-port
+```
+
+The port file disables optional Claude routing even if the port is invalid.
+Remove it and restart to disable local inference. Also remove the
+`use-claude` marker to keep remote classification off. Use a trusted local
+server and check its logging settings. Only the normalized target and up
+to 40 indexed sidebar names with project, age, status and current flags
+go to the fixed IPv4 loopback address. No audio or message bodies are
+needed. Proxy settings and redirects are disabled. A single request may
+generate at most 32 tokens within a four-second deadline. The output can
+only propose displayed indices. Timeouts or invalid responses leave the
+composer alone. No model runs for exact commands or at idle. Server weights
+may remain resident. Parakeet and Silero continue on CPU.
+
+To measure locally, record the model, quantization, context, build and GPU
+offload. Compare 60 seconds idle before and after starting the server with
+`nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used,power.draw --format=csv -l 1`.
+Repeat ten exact commands and ten descriptive requests against the same
+sidebar. Record end-of-speech to visible response, server prompt and decode
+times, peak VRAM, wrong proposals and timeouts. Separate the first cold
+request from warm median and worst latency. Confirm the server receives
+no exact-command or idle requests. Repeat with GPU offload disabled or
+adjust the GPU layers if sharing memory with another workload.
+
 ## Target session
 
 > Hey Dexter.  
