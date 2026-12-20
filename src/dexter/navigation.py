@@ -8,7 +8,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from threading import Thread
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
+
+if TYPE_CHECKING:
+    from .intent import Resolver
 
 import httpx
 
@@ -182,6 +185,12 @@ async def infer(port: int, target: str, rows: list[Row]) -> list[Row]:
             {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
         ],
     }
+    return parse_indices(await completion(port, body), rows)
+
+
+async def completion(port: int, body: dict[str, Any]) -> str:
+    if not 1 <= port <= 65535:
+        raise ValueError
     async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
         async with client.stream(
             "POST", f"http://127.0.0.1:{port}/v1/chat/completions", json=body
@@ -191,11 +200,18 @@ async def infer(port: int, target: str, rows: list[Row]) -> list[Row]:
             async for chunk in response.aiter_bytes():
                 payload.extend(chunk)
                 if len(payload) > 16384:
-                    return []
+                    raise ValueError
     choice = json.loads(payload)["choices"][0]
     if choice["finish_reason"] != "stop":
-        return []
-    ids = json.loads(choice["message"]["content"])
+        raise ValueError
+    content = choice["message"]["content"]
+    if type(content) is not str:
+        raise ValueError
+    return content
+
+
+def parse_indices(content: str, rows: list[Row]) -> list[Row]:
+    ids = json.loads(content)
     if (
         not is_list(ids)
         or len(ids) > 5
@@ -289,6 +305,17 @@ class Navigator:
             if not matches:
                 matches = [r for r in rows if f" {literal} " in f" {words(r.name)} "]
                 confirm = True
+            if (
+                not matches
+                and confirm
+                and command.get("keywords")
+                and len(set(literal.split())) >= 2
+            ):
+                matches = [
+                    row
+                    for row in rows
+                    if set(literal.split()) <= set(words(row.title).split())
+                ]
             if not matches and self.port:
                 matches = asyncio.run(
                     asyncio.wait_for(infer(self.port, target, rows), 4)
@@ -300,6 +327,9 @@ class Navigator:
             )
         if len(matches) == 1 and not confirm:
             return {"action": "selectThread", "id": matches[0].id}
+        return self.offer(matches)
+
+    def offer(self, matches: list[Row]) -> Message:
         self.choices = matches[:5]
         self.expires = time.monotonic() + 30
         return notice(
@@ -311,7 +341,13 @@ class Navigator:
 class Bridge:
     """One outstanding request. Keep speech and native input responsive."""
 
-    def __init__(self, port: int, emit: Callable[[Message], None]):
+    def __init__(
+        self,
+        port: int,
+        emit: Callable[[Message], None],
+        resolver: "Resolver | None" = None,
+    ):
+        self.resolver = resolver
         self.navigator = Navigator(port)
         self.document = ""
         self.choice_request = ""
@@ -323,6 +359,8 @@ class Bridge:
         token = secrets.token_hex(12)
         self.pending = {**command, "request": token}
         message = {"action": "inspect", "request": token}
+        if command["intent"] == "route":
+            message["routing"] = "yes"
         if command["intent"] == "recent":
             message["recent"] = "yes"
         if command["intent"].startswith("choose thread "):
@@ -336,6 +374,8 @@ class Bridge:
         self.pending = {}
 
         def reply(message: Message) -> None:
+            if command["intent"] == "route":
+                message["routing"] = "yes"
             self.emit({**message, "request": command["request"]})
 
         if self.worker and self.worker.is_alive():
@@ -351,7 +391,15 @@ class Bridge:
                 if document != self.document:
                     self.navigator = Navigator(self.navigator.port)
                     self.document = document
-                answer = self.navigator.resolve(command, rows)
+                if command["intent"] == "route":
+                    if not self.resolver or not is_record(data.get("context")):
+                        raise ValueError
+                    self.navigator.choices = []
+                    answer = self.resolver.resolve(
+                        command, data["context"], rows, self.navigator
+                    )
+                else:
+                    answer = self.navigator.resolve(command, rows)
                 self.choice_request = (
                     command["request"] if self.navigator.choices else ""
                 )
@@ -367,6 +415,10 @@ class Bridge:
                 RecursionError,
             ):
                 answer = notice("Could not resolve thread. Repeat the exact title.")
+                if command["intent"] == "route":
+                    answer = notice(
+                        "Routing unavailable. Repeat or say Dictate literally."
+                    )
             reply(answer)
 
         self.worker = Thread(target=work, daemon=True)

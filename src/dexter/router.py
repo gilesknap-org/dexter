@@ -106,6 +106,7 @@ class Router:
     sleep: str = "Dexter, go to sleep"
     awake: bool = False
     automatic: bool = False
+    hybrid: bool = False
     classify: Callable[[str], str] | None = None
 
     shortcuts: Shortcuts = field(default_factory=Shortcuts, init=False)
@@ -181,6 +182,12 @@ class Router:
             )
         ):
             return {"action": "draft", "text": literal[1].strip()}
+        if (
+            self.hybrid
+            and self.awake
+            and re.fullmatch(r"""\s*["“‘'`].+["”’'`][.,?!]?\s*""", text, re.S)
+        ):
+            return {"action": "draft", "text": text.strip()}
         if key == normalize(self.sleep):
             self.awake = False
             return {"action": "sleep"}
@@ -218,9 +225,12 @@ class Router:
                 return {"action": "click", "text": hint}
             return {"action": "unknown"}
         if local := navigation.request(key):
+            if self.hybrid and local.get("intent") == "find":
+                local["keywords"] = "yes"
             return local
         if (
-            self.classify
+            not self.hybrid
+            and self.classify
             and len(text) <= 160
             and not re.search(r"\bthreads?\b", key)
             and candidate(key)
@@ -231,7 +241,36 @@ class Router:
         draft = {"action": "draft", "text": text.strip()}
         if self.automatic and complete(text):
             draft["token"] = secrets.token_hex(12)
+        if self.hybrid and len(text) <= 320 and control_candidate(key, text):
+            draft.update(action="inspect", intent="route")
         return draft
+
+
+def control_candidate(key: str, text: str) -> bool:
+    """Only ask about direct requests or status questions, never reports."""
+    if re.search(r'["“”‘`]', text) or re.search(
+        r"\b(?:thread safety|(?:worker|main|ui|render|background) thread|callback|"
+        r"implement|fix|debug|review|explain|write|design|add|build|"
+        r"make|tests?|regressions?|how to|what (?:would |will )?happens?|"
+        r"what if|is it possible|would it|could it)\b",
+        key,
+    ):
+        return False
+    phrase = re.sub(
+        r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
+        r"|let s |i d like to )?(?:please )?",
+        "",
+        key,
+    )
+    return bool(
+        re.match(
+            r"^(?:switch|jump|move|take|return|bring|go|navigate|back|forward|"
+            r"open|close|show|hide|toggle|collapse|expand|dismiss|put|get|pull|"
+            r"reveal|display|list|see|remind|tell|give|"
+            r"what|which|any|is|are|do any|who|where|how many)\b",
+            phrase,
+        )
+    )
 
 
 def complete(text: str) -> bool:

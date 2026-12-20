@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Dexter",
   "description": "Local hands-free prompts and browser navigation",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "permissions": ["nativeMessaging", "scripting"],
   "host_permissions": ["https://*/*", "http://*/*"],
   "background": {"service_worker": "worker.js"},

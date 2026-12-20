@@ -742,3 +742,56 @@ test("T3 keeps wake and draft labels separate from project names", async () => {
     assert.equal(row.status, status);
   }
 });
+
+test("hybrid context excludes composer contents and checks changes locally", async () => {
+  const b = sidebar();
+  const job = { request: "q", routing: "yes" };
+  b.editor.value = "private content";
+  await b.route({ ...job, action: "inspect" });
+  assert.equal(b.messages[0].context.draft, true);
+  assert.equal(JSON.stringify(b.messages).includes("private content"), false);
+  b.editor.value = "replacement";
+  await assert.rejects(
+    b.route({ ...job, action: "showSidebar" }),
+    /Draft changed/,
+  );
+  assert.deepEqual(b.clicks, []);
+  await b.route({ ...job, action: "inspect" });
+  b.rows[1].title = "renamed";
+  await assert.rejects(
+    b.route({ ...job, action: "showSidebar" }),
+    /Sidebar changed/,
+  );
+  assert.deepEqual(b.clicks, []);
+});
+
+test("hybrid drafts require a fresh request, even with a hidden sidebar", async () => {
+  const b = sidebar();
+  b.rows.length = 0;
+  const job = { request: "q", routing: "yes" };
+  const draft = { ...job, action: "draft", text: "Hello" };
+  await b.route({ ...job, action: "inspect" });
+  await b.route({ action: "speech" });
+  await b.route(draft);
+  assert.equal(b.editor.value, "");
+  await b.route({ ...job, action: "inspect" });
+  await b.route(draft);
+  await b.route(draft);
+  assert.equal(b.editor.value, "Hello");
+});
+
+test("hybrid panel replies recheck state and app identity", async () => {
+  const b = sidebar();
+  const job = { request: "q", routing: "yes" };
+  await b.route({ ...job, action: "inspect" });
+  b.context.document.querySelectorAll(
+    'button[data-slot="sidebar-trigger"]',
+  )[0].pressed = "true";
+  await assert.rejects(
+    b.route({ ...job, action: "hideSidebar" }),
+    /Sidebar changed/,
+  );
+  b.context.location.origin = "https://example.org";
+  await assert.rejects(b.route({ ...job, action: "inspect" }), /local T3/);
+  assert.deepEqual(b.clicks, []);
+});

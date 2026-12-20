@@ -1,0 +1,30 @@
+natural
+back Could you return me to the chat I left?
+window Bring me over to that window navigation conversation
+voice Would you pull up the voice control thread for me?
+working Which conversations are currently doing work?
+input Is anything waiting on my approval?
+hideSidebar Put the side bar away for a moment
+showDetails Can I see this conversation's details?
+hideDetails Collapse the details pane please
+help Show me the voice commands again
+closeHelp Get rid of that help screen
+current Is the chat I'm in still running?
+forward Move me forward in my chat history
+dictation
+draft We should support jumping between chats
+draft The phrase show details was misheard
+draft Toggling the sidebar crashes on startup
+draft Could we expose a setting for the details pane?
+draft Consider putting the active jobs at the top
+draft It went back to my last chat twice
+draft Do you remember me saying close help?
+draft Update the docs to mention the conversation list
+draft Switch to a background thread before rendering
+draft Why is the sidebar covering the composer?
+draft Detect whether any jobs need approval
+draft The agent asked me to open voice control
+draft Please investigate why switching back is slow
+draft Is it possible to rename the working state?
+draft Change the icon for the command list
+draft What would happen if we hid the sidebar?

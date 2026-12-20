@@ -16,6 +16,7 @@ from threading import Event, Thread
 from typing import Any, cast
 
 from . import __version__
+from .intent import T3Resolver, corrections
 from .keys import KEY_NAMES, Shortcuts, press_chord
 from .navigation import Bridge
 from .router import Router
@@ -140,14 +141,41 @@ def main(args: Sequence[str] | None = None) -> None:
     config = CONFIG / "phrases.json"
     router = Router(**json.loads(config.read_text())) if config.exists() else Router()
     model = CONFIG / "llama-port"
-    if not model.exists() and (CONFIG / "use-claude").is_file():
+    routing = CONFIG / "intent-port"
+    router.hybrid = routing.exists()
+    if not router.hybrid and not model.exists() and (CONFIG / "use-claude").is_file():
         from .claude import classifier
 
         router.classify = classifier()
     preference = CONFIG / "automatic-sending"
     busy = Event()
-    port = model.read_text().strip() if model.exists() else ""
-    bridge = Bridge(int(port) if port.isdecimal() and len(port) <= 5 else 0, emit)
+
+    def port(path: Path) -> int:
+        try:
+            value = path.read_text().strip()
+            if value.isdecimal() and len(value) <= 5 and 1 <= int(value) <= 65535:
+                return int(value)
+        except (ValueError, OSError):
+            pass
+        return 0
+
+    gate = None
+
+    def reply(message: dict[str, str]) -> None:
+        if gate:
+            gate.resolved(message)
+        emit(message)
+
+    resolver = (
+        T3Resolver(
+            port(routing),
+            router.help_message(),
+            corrections(CONFIG / "intent-examples.json"),
+        )
+        if router.hybrid
+        else None
+    )
+    bridge = Bridge(port(model), reply, resolver)
     if native:
         router.automatic = preference.exists()
         router.shortcuts.chime = (CONFIG / "shortcut-chime").is_file()
@@ -155,7 +183,6 @@ def main(args: Sequence[str] | None = None) -> None:
             target=keyboard, args=(busy, router.shortcuts, bridge), daemon=True
         ).start()
         status("starting")
-    gate = None
     if options.mode == "simulate":
         lines = sys.stdin
     else:
@@ -183,7 +210,10 @@ def main(args: Sequence[str] | None = None) -> None:
                 if router.awake:
                     action["automatic"] = "on" if router.automatic else "off"
                 if gate:
-                    gate.arm(action.get("token", ""))
+                    gate.arm(
+                        action.get("token", ""),
+                        action["request"] if action.get("routing") else "",
+                    )
                 emit(action)
             elif not native:
                 print(action or "Sleeping", flush=True)

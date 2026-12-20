@@ -258,6 +258,89 @@ request from warm median and worst latency. Confirm the server receives
 no exact-command or idle requests. Repeat with GPU offload disabled or
 adjust the GPU layers if sharing memory with another workload.
 
+### Optional conversational routing in T3
+
+Extension 0.1.11 and the matching native host can use Qwen3 4B Instruct
+on a trusted local llama.cpp server. This is a separate opt-in from
+description matching. Start in manual send mode. A missed control can
+become dictation, and automatic sending still applies to completed drafts.
+
+```sh
+llama-server -m "$MODEL" --host 127.0.0.1 --port 8091 --alias local \
+  -ngl 99 -c 8192 -np 1 --no-ui --log-disable
+```
+
+Set `MODEL` to the GGUF path. Keep the server private and disable request
+logging. In another shell, enable routing and restart the listener after
+reloading the extension.
+
+```sh
+mkdir -p ~/.config/dexter
+printf '8091\n' > ~/.config/dexter/intent-port
+```
+
+Remove `intent-port` and restart to disable it. Either local port file,
+even an invalid one, suppresses Claude. Remove `use-claude` as well if you
+want remote classification to stay off after removing the ports.
+
+- Exact commands, shortcut confirmation and “Dictate literally …” still
+  run first. Literal dictation always requires manual send. Try “Switch
+  back”, “Switch to the window navigation thread”, “Bring up the sidebar”
+  or “Which chats are awaiting my reply?” History needs previous observed
+  thread visits in the same document.
+- Python filters common coding prompts, reports and quotations and looks
+  for a direct request or status question of up to 320 characters. Other
+  speech stays dictation. “Add a button to show thread details” and
+  “Go back to thread safety” are prompts. Unusual wording can be missed.
+- Only local T3 supplies browser context. The fixed IPv4 loopback endpoint
+  receives the candidate text, app, current title, up to 40 visible names
+  including projects (100 characters each), up to three recent visible
+  names, panel and help states and whether a draft exists. No composer
+  contents, audio, URLs or thread IDs go to the model. Simulation prints
+  the routing request without browser context or inference.
+- Grammar and Python limit replies to draft, clarification, visible title
+  suggestions, history, status, sidebar, details and voice help. Say
+  “Choose thread one” to accept a suggested match. Even a single model
+  nomination needs confirmation. Only Python supplies draft text and
+  automatic-send tokens. The model cannot send, discard, approve, change
+  settings or issue shortcuts. The four seconds of silence start after
+  resolution. Speak to interrupt or say “Wait”.
+- The request has a four-second inference deadline and a 12-token output
+  limit. Invalid answers and server errors leave the composer untouched.
+  Focus, document, location, sidebar, panel and draft changes can invalidate
+  a reply. Repeat or dictate literally if routing is unavailable. A hidden
+  sidebar limits status and history. A different app would need its own
+  resolver, browser context checks and execution policy.
+
+To supply examples, optionally create `~/.config/dexter/intent-examples.json`
+and restart. Use a JSON object with up to 16 short synthetic examples
+(160 characters each, 8 KiB file limit). Only fixed labels from
+`src/dexter/intent.py` are accepted. Examples guide the classifier for
+eligible requests. They cannot add actions or bypass the Python rules.
+Dexter neither collects transcripts for this file nor trains the model.
+
+```json
+{"Show the patch in the report": "draft", "Bring back my last chat": "back"}
+```
+
+#### Reproduce the routing evaluation
+
+With the server above running, use a clean checkout and run
+
+```sh
+uv run --locked python evaluation/run.py 8091 evaluation/trial.txt \
+  evaluation/held-out.txt evaluation/final.txt
+```
+
+Stop the server afterwards. The runner uses synthetic text, a fixed sidebar
+and seeded history, with no user config, Chrome or microphone. It times the
+production router and resolver after warmup and reports mismatches by line.
+A correct single suggestion counts as a title match, multiple options count
+as clarification. Timings exclude speech recognition, Chrome and confirmation.
+The original trial and first holdout informed development. The final set
+was reserved for a separate measurement. Use new examples for future blind
+tests.
+
 ## Target session
 
 > Hey Dexter.  
@@ -299,8 +382,8 @@ Protect the file with mode 600. To opt in, run
 Dexter. Remove that marker and restart to disable. This applies to simulate
 and listen as well as Chrome.
 
-The local thread resolver never uses Claude. With Claude enabled and no
-`llama-port` file, exact commands, literal dictation and phrases containing
+The local thread resolver never uses Claude. With Claude enabled and neither
+`llama-port` nor `intent-port` present, exact commands, literal dictation and phrases containing
 “thread” or “threads” still stay local. Other short phrases that resemble
 navigation requests (up to 14 words and 160 characters) may be sent as text
 to Claude Haiku 5.5, including dictation that matches that pattern. Standard

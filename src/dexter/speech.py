@@ -8,7 +8,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from threading import Event
+from threading import Event, Lock
 from typing import Any
 
 import numpy as np
@@ -69,14 +69,32 @@ class SilenceGate:
         self.token = ""
         self.frames = 0
         self.start = 0.0
+        self.pending = ""
+        self.lock = Lock()
 
-    def arm(self, token: str) -> None:
+    def arm(self, token: str, pending: str = "") -> None:
+        with self.lock:
+            self.pending = pending
+            self.reset(token)
+
+    def resolved(self, message: dict[str, str]) -> None:
+        with self.lock:
+            if self.pending and message.get("request") == self.pending:
+                self.pending = ""
+                self.reset(message.get("token", ""))
+
+    def reset(self, token: str) -> None:
         self.token = token
         self.frames = 0
         self.start = time.monotonic()
 
     def update(self, talking: bool) -> dict[str, str] | None:
-        if talking and self.busy.is_set():
+        with self.lock:
+            return self.advance(talking)
+
+    def advance(self, talking: bool) -> dict[str, str] | None:
+        if talking and (self.pending or self.busy.is_set()):
+            self.pending = ""
             self.busy.clear()
             self.token = ""
             return {"action": "speech"}
@@ -141,7 +159,11 @@ def listen(
                 vad.accept_waveform(
                     np.frombuffer(block, dtype="<i2").astype("float32") / 32768
                 )
-                if gate and notify and (gate.token or gate.busy.is_set()):
+                if (
+                    gate
+                    and notify
+                    and (gate.token or gate.pending or gate.busy.is_set())
+                ):
                     event = gate.update(vad.is_speech_detected() or not vad.empty())
                     if event:
                         notify(event)

@@ -12,6 +12,7 @@ function execute({
   choices,
   choice,
   recent,
+  routing,
 }) {
   try {
     const active = globalThis.dexterPrompt;
@@ -28,6 +29,128 @@ function execute({
     if (choice && (notice?.request !== choice || notice.url !== location.href))
       throw Error("Repeat thread request");
     const help = globalThis.dexterHelp;
+    const t3 =
+      location.origin === "http://127.0.0.1:3773" &&
+      document.title.includes("T3 Code");
+    const form = document.querySelector("[data-chat-composer-form]");
+    const editor = form?.querySelector('[contenteditable="true"], textarea');
+    const read = () => (editor.value ?? editor.innerText).trim();
+    const enabled = (node) =>
+      node.checkVisibility() &&
+      !node.disabled &&
+      node.getAttribute("aria-disabled") !== "true" &&
+      !node.closest("[inert],[hidden],[aria-hidden=true]");
+    if (routing || action === "inspect" || action === "selectThread") {
+      if (
+        !t3 ||
+        document.querySelector("dialog[open], [aria-modal=true]") ||
+        (help?.dialog.open && !routing)
+      )
+        throw Error("Open local T3 first");
+      const nodes = [
+        ...document.querySelectorAll(
+          '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]',
+        ),
+      ].filter(enabled);
+      if ((!routing && !nodes.length) || nodes.length > 100)
+        throw Error("Show up to 100 sidebar threads");
+      const rows = nodes.map((node) => {
+        const label = node.getAttribute("aria-label");
+        const title = node.querySelector("span.text-start.text-sm")?.firstChild
+          ?.textContent;
+        if (!title || !(label === title || label.startsWith(title + ", ")))
+          throw Error("Unknown T3 sidebar layout");
+        const parts = label.slice(title.length + 2).split(", ");
+        const status = [
+          "Working",
+          "Goal",
+          "Setting up",
+          "Approval",
+          "Needs you",
+          "Limited",
+          "Request",
+          "Input",
+          "Waiting",
+          "Pending",
+          "Done",
+          "Failed",
+          "Ready",
+          "Stopped",
+          "Woke",
+          "Unsent draft",
+        ].includes(parts[0])
+          ? parts.shift()
+          : "";
+        return {
+          id: node.dataset.sidebarRow,
+          title,
+          project: parts.join(", "),
+          status,
+          age:
+            node.querySelector("span.tabular-nums")?.textContent.trim() || "",
+          current: node.getAttribute("aria-current") === "page",
+        };
+      });
+      // Only relative activity selection depends on the changing age labels.
+      const prior = globalThis.dexterSnapshot;
+      const includeAge =
+        action === "inspect" ? recent === "yes" : prior?.includeAge;
+      function pressed(selector) {
+        const controls = [...document.querySelectorAll(selector)].filter(
+          enabled,
+        );
+        const state =
+          controls.length === 1 && controls[0].getAttribute("aria-pressed");
+        return state === "true" ? true : state === "false" ? false : null;
+      }
+      const context = routing
+        ? {
+            app: "T3",
+            sidebar: pressed('button[data-slot="sidebar-trigger"]'),
+            details: pressed(
+              'button[aria-label="Toggle thread details panel"]',
+            ),
+            help: !!help?.dialog.open,
+            draft: !!(editor && read()),
+          }
+        : undefined;
+      const snapshot = JSON.stringify([
+        location.href,
+        context,
+        globalThis.navigation?.currentEntry?.key,
+        includeAge ? rows : rows.map(({ age, ...identity }) => identity),
+      ]);
+      if (action === "inspect") {
+        if (JSON.stringify(rows).length > 32000)
+          throw Error("Sidebar too large");
+        globalThis.dexterSnapshot = {
+          snapshot,
+          editor,
+          draft: routing && editor ? read() : undefined,
+          request,
+          includeAge,
+          url: location.href,
+        };
+        return { rows, context };
+      }
+
+      if (!request || prior?.request !== request || prior.snapshot !== snapshot)
+        throw Error("Sidebar changed. Repeat command.");
+      if (
+        routing &&
+        (prior.editor !== editor ||
+          prior.draft !== (editor ? read() : undefined))
+      )
+        throw Error("Draft changed. Repeat command.");
+      if (action !== "notice") globalThis.dexterSnapshot = null;
+      if (action === "selectThread") {
+        const matches = nodes.filter((node) => node.dataset.sidebarRow === id);
+        if (matches.length !== 1) throw Error("Thread unavailable");
+        guardNavigation();
+        matches[0].click();
+        return;
+      }
+    }
     if (action === "closeHelp") {
       help?.dialog.close();
       return;
@@ -230,12 +353,6 @@ function execute({
       }
       return true;
     }
-    const t3 =
-      location.origin === "http://127.0.0.1:3773" &&
-      document.title.includes("T3 Code");
-    const form = document.querySelector("[data-chat-composer-form]");
-    const editor = form?.querySelector('[contenteditable="true"], textarea');
-    const read = () => (editor.value ?? editor.innerText).trim();
     const previous = globalThis.dexterDraft;
     const ownsDraft = () =>
       previous &&
@@ -310,11 +427,6 @@ function execute({
       setTimeout(() => box.remove(), 30000);
       return;
     }
-    const enabled = (node) =>
-      node.checkVisibility() &&
-      !node.disabled &&
-      node.getAttribute("aria-disabled") !== "true" &&
-      !node.closest("[inert],[hidden],[aria-hidden=true]");
     function control(selector) {
       const nodes = [...document.querySelectorAll(selector)].filter(enabled);
       if (nodes.length !== 1)
@@ -336,80 +448,6 @@ function execute({
         (panel[1] === "show") !== (pressed === "true")
       )
         button.click();
-      return;
-    }
-    if (action === "inspect" || action === "selectThread") {
-      const nodes = [
-        ...document.querySelectorAll(
-          '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]',
-        ),
-      ].filter(enabled);
-      if (!nodes.length || nodes.length > 100)
-        throw Error("Show up to 100 sidebar threads");
-      const rows = nodes.map((node) => {
-        const label = node.getAttribute("aria-label");
-        const title = node.querySelector("span.text-start.text-sm")?.firstChild
-          ?.textContent;
-        if (!title || !(label === title || label.startsWith(title + ", ")))
-          throw Error("Unknown T3 sidebar layout");
-        const parts = label.slice(title.length + 2).split(", ");
-        const status = [
-          "Working",
-          "Goal",
-          "Setting up",
-          "Approval",
-          "Needs you",
-          "Limited",
-          "Request",
-          "Input",
-          "Waiting",
-          "Pending",
-          "Done",
-          "Failed",
-          "Ready",
-          "Stopped",
-          "Woke",
-          "Unsent draft",
-        ].includes(parts[0])
-          ? parts.shift()
-          : "";
-        return {
-          id: node.dataset.sidebarRow,
-          title,
-          project: parts.join(", "),
-          status,
-          age:
-            node.querySelector("span.tabular-nums")?.textContent.trim() || "",
-          current: node.getAttribute("aria-current") === "page",
-        };
-      });
-      // Only relative activity selection depends on the changing age labels.
-      const prior = globalThis.dexterSnapshot;
-      const includeAge =
-        action === "inspect" ? recent === "yes" : prior?.includeAge;
-      const snapshot = JSON.stringify([
-        location.href,
-        globalThis.navigation?.currentEntry?.key,
-        includeAge ? rows : rows.map(({ age, ...identity }) => identity),
-      ]);
-      if (action === "inspect") {
-        if (JSON.stringify(rows).length > 32000)
-          throw Error("Sidebar too large");
-        globalThis.dexterSnapshot = {
-          snapshot,
-          request,
-          includeAge,
-          url: location.href,
-        };
-        return { rows };
-      }
-      globalThis.dexterSnapshot = null;
-      if (!request || prior?.request !== request || prior.snapshot !== snapshot)
-        throw Error("Sidebar changed. Repeat command.");
-      const matches = nodes.filter((node) => node.dataset.sidebarRow === id);
-      if (matches.length !== 1) throw Error("Thread unavailable");
-      guardNavigation();
-      matches[0].click();
       return;
     }
     function guardNavigation() {
@@ -679,12 +717,16 @@ async function route(message) {
   }
   if (action === "autoSend" && (!pending || pending.token !== message.token))
     return;
-  const reply = action === "notice" || action === "selectThread";
+  const reply =
+    action === "notice" ||
+    action === "selectThread" ||
+    (message.routing && action !== "inspect");
   const source = inspection;
   if (
     reply &&
     (!source ||
       source.request !== message.request ||
+      source.routing !== message.routing ||
       Date.now() > source.deadline)
   )
     return;
@@ -780,12 +822,14 @@ async function dispatch(message, scheduled, { job, source }) {
       request: message.request,
       tab: tabs[index].id,
       documentId: result.documentId,
+      routing: message.routing,
       deadline: Date.now() + 6000,
     };
     port.postMessage({
       request: message.request,
       document: result.documentId,
       rows: result.result.rows,
+      context: result.result.context,
     });
     return;
   }
