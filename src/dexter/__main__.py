@@ -58,6 +58,16 @@ def keyboard() -> None:
                 if size > 128:
                     return
                 hint = json.loads(sys.stdin.buffer.read(size))
+                if isinstance(hint, str) and hint in (
+                    "send-clicked",
+                    "draft-mismatch",
+                    "send-unavailable",
+                    "thread-busy",
+                    "composer-unavailable",
+                    "send-cancelled",
+                ):
+                    status(hint)
+                    continue
                 if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!", hint):
                     for letter in hint:
                         for value in (1, 0):
@@ -110,7 +120,9 @@ def main(args: Sequence[str] | None = None) -> None:
         from .claude import classifier
 
         router.classify = classifier()
+    preference = CONFIG / "automatic-sending"
     if native:
+        router.automatic = preference.exists()
         Thread(target=keyboard, daemon=True).start()
         status("starting")
         emit({"action": "sleep"})
@@ -121,13 +133,19 @@ def main(args: Sequence[str] | None = None) -> None:
         from .speech import SilenceGate, listen
 
         gate = SilenceGate()
-        lines = listen(gate, emit if native else None)
+        lines = listen(gate, emit if native else None, lambda: not router.awake)
     try:
         for line in lines:
             action = router.route(line)
             if native and not action:
                 status("sleeping")
             if action and native:
+                if action["action"] == "autoOn":
+                    preference.touch()
+                elif action["action"] == "autoOff":
+                    preference.unlink(missing_ok=True)
+                if router.awake:
+                    action["automatic"] = "on" if router.automatic else "off"
                 if gate:
                     gate.arm(action.get("token", ""))
                 emit(action)

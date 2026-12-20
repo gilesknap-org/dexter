@@ -64,7 +64,6 @@ class Router:
         key = normalize(text)
         if key == normalize(self.sleep):
             self.awake = False
-            self.automatic = False
             return {"action": "sleep"}
         # Parakeet occasionally drops the quiet first syllable of "Hey Dexter".
         # Match the whole utterance only. Never shorten custom wake phrases.

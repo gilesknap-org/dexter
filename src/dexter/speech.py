@@ -74,6 +74,7 @@ class SilenceGate:
 def listen(
     gate: SilenceGate | None = None,
     notify: Callable[[dict[str, str]], None] | None = None,
+    asleep: Callable[[], bool] = lambda: False,
 ) -> Iterator[str]:
     from importlib import import_module
 
@@ -95,12 +96,20 @@ def listen(
     config.silero_vad.model = str(CACHE / "silero_vad.onnx")
     config.silero_vad.min_silence_duration = 0.85
     config.silero_vad.max_speech_duration = 28
-    vad = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
+    normal = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
+    config.silero_vad.threshold = 0.32
+    config.silero_vad.min_speech_duration = 0.12
+    wake = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
+    vad = wake if asleep() else normal
     cmd = ["pw-record", "--rate=16000", "--channels=1", "--format=s16", "--raw", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
         assert proc.stdout
         try:
             while len(block := proc.stdout.read(1024)) == 1024:
+                detector = wake if asleep() else normal
+                if detector is not vad:
+                    vad = detector
+                    vad.reset()
                 vad.accept_waveform(
                     np.frombuffer(block, dtype="<i2").astype("float32") / 32768
                 )

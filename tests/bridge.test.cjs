@@ -148,6 +148,16 @@ test("unpunctuated draft waits for silence and submits once", async () => {
   assert.equal(badge, "WAIT");
   assert.equal(b.sent(), 0);
   await route({ action: "autoSend", token: "test" });
+  assert.equal(badge, "SENT");
   await route({ action: "autoSend", token: "test" });
+  assert.equal(badge, "SENT");
   assert.equal(b.sent(), 1);
+});
+
+test("busy thread refuses send and keeps the draft", () => {
+  const b = browser("Queue message");
+  b.run({ action: "draft", text: "Review my code" });
+  assert.match(b.run({ action: "send" }).failure, /Thread busy/);
+  assert.equal(b.sent(), 0);
+  assert.equal(b.editor.value, "Review my code");
 });

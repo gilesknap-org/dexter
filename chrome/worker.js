@@ -117,6 +117,15 @@ function execute({ action, text, token }) {
             b.getAttribute("aria-label") || b.innerText.trim(),
           ),
       );
+      if (
+        !send &&
+        [...form.querySelectorAll("button")].some(
+          (b) =>
+            b.checkVisibility() &&
+            /^(Queue|Steer) message$/i.test(b.getAttribute("aria-label") || ""),
+        )
+      )
+        throw Error("Thread busy. Wait for T3 to finish, then say Send it.");
       if (!send)
         throw Error(
           "No enabled Send or Submit message button. Check whether T3 is busy.",
@@ -131,8 +140,24 @@ function execute({ action, text, token }) {
 
 let port;
 let pending;
+let automatic = false;
+function reportFailure(error) {
+  const msg = error.message || "";
+  const code = msg.startsWith("Thread busy")
+    ? "thread-busy"
+    : /draft/i.test(msg)
+      ? "draft-mismatch"
+      : msg.startsWith("No enabled")
+        ? "send-unavailable"
+        : "composer-unavailable";
+  port?.postMessage(code);
+  status("?", msg);
+}
 function interrupt() {
-  if (pending) status("ON", "Automatic send cancelled");
+  if (pending) {
+    status(automatic ? "AUTO" : "ON", "Automatic send cancelled");
+    port?.postMessage("send-cancelled");
+  }
   pending = undefined;
 }
 chrome.tabs.onActivated.addListener(interrupt);
@@ -147,13 +172,15 @@ function status(text, title) {
 async function route(message) {
   const { action } = message;
   const scheduled = pending;
-  interrupt();
+  if (action === "autoSend") pending = undefined;
+  else interrupt();
+  if (message.automatic) automatic = message.automatic === "on";
   if (action === "speech" || action === "hold") return;
   if (action === "autoSend" && scheduled?.token !== message.token) return;
   if (action === "autoOn") return status("AUTO", "Automatic sending enabled");
   if (action === "autoOff") return status("ON", "Manual sending");
   if (action === "sleep") return status("ZZ", "Listening for wake phrase");
-  status("ON", "Dexter listening");
+  status(automatic ? "AUTO" : "ON", "Dexter listening");
   if (action === "wake") return;
   const win = await chrome.windows.getLastFocused();
   if (!win.focused) throw Error("Focus Chrome first");
@@ -190,6 +217,10 @@ async function route(message) {
   if (typeof result.result === "string") port.postMessage(result.result);
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
+  if (action === "send" || action === "autoSend") {
+    port?.postMessage("send-clicked");
+    status("SENT", "Clicked the T3 send button");
+  }
   if (action === "draft" && message.token) {
     pending = { tab: tabs[index].id, token: message.token };
     status(
@@ -201,15 +232,13 @@ async function route(message) {
 
 chrome.action.onClicked.addListener(() => {
   if (port) {
-    port.disconnect();
     interrupt();
+    port.disconnect();
     port = null;
     return status("", "Start Dexter");
   }
   port = chrome.runtime.connectNative("org.gilesknap.dexter");
-  port.onMessage.addListener((msg) =>
-    route(msg).catch((e) => status("?", e.message)),
-  );
+  port.onMessage.addListener((msg) => route(msg).catch(reportFailure));
   port.onDisconnect.addListener(() => {
     interrupt();
     port = null;

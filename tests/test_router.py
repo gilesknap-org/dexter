@@ -87,7 +87,7 @@ def test_send_aliases_require_a_separate_utterance():
         assert router.route(phrase) == {"action": "send"}
 
 
-def test_automatic_is_opt_in_and_resets_on_sleep():
+def test_automatic_is_opt_in_and_survives_sleep():
     r = Router(awake=True)
     text = "Please investigate the failing tests."
     assert "token" not in (r.route(text) or {})
@@ -97,6 +97,10 @@ def test_automatic_is_opt_in_and_resets_on_sleep():
         assert "token" not in (r.route(partial) or {})
     assert r.route("Wait") == {"action": "hold"}
     r.route(r.sleep)
+    assert r.route(text) is None
+    r.route(r.wake)
+    assert "token" in (r.route(text) or {})
+    r.route("Disable automatic sending")
     assert not r.automatic
 
 

@@ -53,7 +53,10 @@ least four words can trigger a WAIT badge even without final punctuation.
 Dexter checks for common unfinished endings, then waits for four seconds of
 quiet audio after transcription. Speech detection cancels the pending send.
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
-to submit explicitly. “Disable automatic sending” or sleep returns to manual.
+to submit explicitly. “Disable automatic sending” returns to manual.
+The Chrome listener remembers your choice across sleep and restarts in
+~/.config/dexter/automatic-sending. AUTO indicates automatic sending is on.
+SENT means Dexter clicked the send button. Check T3 for delivery.
 Changing tabs or windows cancels a pending send. Only an unchanged Dexter draft
 with a normal Send or Submit message action can be sent. Busy threads with
 Queue or Steer controls require manual interaction.
