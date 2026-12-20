@@ -174,3 +174,16 @@ def test_policy_additions(monkeypatch: pytest.MonkeyPatch):
     for chord in ("key:LEFTCTRL+T", "key:LEFTCTRL+R"):
         press_chord(device, 1, {}, chord, router.shortcuts)
     assert not device.mock_calls
+
+
+def test_palette_is_an_immediate_shortcut():
+    router = Router(automatic=True, classify=Mock(side_effect=AssertionError))
+    assert router.route("Open palette") is None
+    router.awake = True
+    for phrase in ("Open palette.", "Open the command palette"):
+        assert router.route(phrase) == {"action": "keyChord", "text": "key:LEFTCTRL+K"}
+    assert router.route("Open issues") == {"action": "draft", "text": "Open issues"}
+    assert router.route("Dictate literally open palette") == {
+        "action": "draft",
+        "text": "open palette",
+    }

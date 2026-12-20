@@ -14,6 +14,7 @@ function execute({
   recent,
 }) {
   try {
+    globalThis.dexterTab?.cancel();
     const active = globalThis.dexterPrompt;
     if (action === "dismiss" || action === "verify") {
       if (!active || active.request !== request) return false;
@@ -235,7 +236,8 @@ function execute({
       document.title.includes("T3 Code");
     const form = document.querySelector("[data-chat-composer-form]");
     const editor = form?.querySelector('[contenteditable="true"], textarea');
-    const read = () => (editor.value ?? editor.innerText).trim();
+    const raw = () => editor.value ?? editor.innerText;
+    const read = () => raw().trim();
     const previous = globalThis.dexterDraft;
     const ownsDraft = () =>
       previous &&
@@ -255,6 +257,41 @@ function execute({
         );
       }
     };
+    if (action === "acceptSelection") {
+      const target = document.activeElement;
+      if (!t3 || !target?.checkVisibility() || target.disabled)
+        throw Error("Focus the T3 palette, issue search or an issue row");
+      const issues = location.pathname === "/issues";
+      if (
+        target.matches("input") &&
+        (target.closest('[aria-label="Command palette"]') ||
+          target.placeholder === "Search commands, projects, and threads..." ||
+          (issues && target.placeholder === "Search issues"))
+      ) {
+        // T3 handles Enter on keydown. Keep it local to this input even
+        // when accepting a result immediately moves focus elsewhere.
+        target.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            code: "Enter",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        return;
+      }
+      if (
+        issues &&
+        target.matches('button[type="button"]') &&
+        [...target.querySelectorAll("span")].some((span) =>
+          /^#\d+$/.test(span.textContent.trim()),
+        )
+      ) {
+        target.click();
+        return;
+      }
+      throw Error("Tab to an issue row or focus the palette or issue search");
+    }
     if (action === "up" || action === "down") {
       const panels = [
         ...document.querySelectorAll("main, section, div"),
@@ -271,7 +308,64 @@ function execute({
     }
     // Keep the caret in the composer so T3 can accept a completion.
     if (action === "keyChord") return text;
-    if (action === "tabKey") return "\t";
+    if (action === "enterKey") return "\r";
+    if (action === "tabKey") {
+      if (
+        !t3 ||
+        !editor ||
+        document.activeElement !== editor ||
+        !editor.checkVisibility() ||
+        document.querySelector("dialog[open], [aria-modal=true]")
+      )
+        return "\t";
+
+      // The native key arrives after this injection returns. Only adopt a
+      // changed composer when T3 handled Tab and retained focus.
+      const url = location.href;
+      const before = read();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const cancel = () => controller.abort();
+      const done = new Promise((resolve) => {
+        const timer = setTimeout(cancel, 1000);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+        editor.addEventListener("blur", cancel, { signal });
+        editor.addEventListener(
+          "keydown",
+          (event) => {
+            if (!event.isTrusted || event.key !== "Tab" || event.repeat)
+              return cancel();
+            editor.addEventListener("keydown", cancel, {
+              capture: true,
+              signal,
+            });
+            // Allow a delayed render, but stop on any further keystroke.
+            const capture = () => {
+              if (
+                signal.aborted ||
+                !event.defaultPrevented ||
+                !document.hasFocus() ||
+                document.activeElement !== editor ||
+                location.href !== url
+              )
+                return cancel();
+              const text = read();
+              if (!text || text === before) return setTimeout(capture, 25);
+              globalThis.dexterDraft = { editor, url, text, token };
+              resolve(true);
+              cancel();
+            };
+            setTimeout(capture, 0);
+          },
+          { capture: true, once: true, signal },
+        );
+      });
+      globalThis.dexterTab = { done, cancel };
+      return { tab: true };
+    }
     if (action === "hints") {
       document.activeElement?.blur();
 
@@ -288,6 +382,66 @@ function execute({
       )
         throw Error("Text field active");
       return action === "cancel" ? "!" : text;
+    }
+    // Resolve the focused editing surface before applying T3's composer
+    // and modal checks. Never move focus to recover from a failed insertion.
+    if (["draft", "send", "autoSend", "discard"].includes(action)) {
+      let doc = document;
+      let field = doc.activeElement;
+      while (field) {
+        if (field.shadowRoot?.activeElement) {
+          field = field.shadowRoot.activeElement;
+        } else if (field.tagName === "IFRAME") {
+          doc = field.contentDocument;
+          if (!doc) throw Error("Cannot dictate inside this embedded page");
+          field = doc.activeElement;
+        } else break;
+      }
+      const inComposer = t3 && editor && field === editor;
+      if (
+        !inComposer &&
+        (field?.matches?.("input, textarea") || field?.isContentEditable)
+      ) {
+        if (action !== "draft") throw Error("Focus the chat composer first");
+        const rich = field.isContentEditable;
+        if (
+          (!rich &&
+            field.tagName !== "TEXTAREA" &&
+            !["text", "search", "url", "tel", "email"].includes(field.type)) ||
+          field.readOnly ||
+          field.disabled ||
+          !field.checkVisibility({
+            opacityProperty: true,
+            visibilityProperty: true,
+          }) ||
+          field.closest(
+            ".xterm, [role=terminal], [aria-hidden=true], [aria-readonly=true], [inert]",
+          )
+        )
+          throw Error("Focus a writable text or search field");
+
+        let before = "";
+        if (rich) {
+          const selection =
+            field.getRootNode().getSelection?.() ?? doc.getSelection();
+          // An empty editing host can receive focus before Chrome places a caret.
+          if (selection && !field.hasChildNodes()) selection.collapse(field, 0);
+          if (!selection?.rangeCount)
+            throw Error("Place the caret in the text field");
+          const range = selection.getRangeAt(0).cloneRange();
+          if (!field.contains(range.commonAncestorContainer))
+            throw Error("Place the caret in the text field");
+          range.collapse(true);
+          range.setStart(field, 0);
+          before = range.toString();
+        } else if (field.selectionStart != null) {
+          before = field.value.slice(0, field.selectionStart);
+        }
+        const addition = (/\S$/.test(before) ? " " : "") + text;
+        if (!doc.execCommand("insertText", false, addition))
+          throw Error("Cannot insert text in this field");
+        return;
+      }
     }
     if (!t3 || document.querySelector("dialog[open], [aria-modal=true]"))
       throw Error("Open local T3 first");
@@ -408,24 +562,19 @@ function execute({
         throw Error("Sidebar changed. Repeat command.");
       const matches = nodes.filter((node) => node.dataset.sidebarRow === id);
       if (matches.length !== 1) throw Error("Thread unavailable");
-      guardNavigation();
+      releaseDraft();
       matches[0].click();
       return;
     }
-    function guardNavigation() {
-      if (
-        (editor && read()) ||
-        form?.querySelector("input[type=file]")?.files?.length ||
-        editor?.querySelector("img,[contenteditable=false]")
-      )
-        throw Error("Resolve existing draft before switching threads");
+    function releaseDraft() {
+      // T3 owns the per-thread content. Only forget Dexter's send permission.
       globalThis.dexterDraft = null;
     }
     if (action === "newThread") {
       const button = control(
         '[data-app-sidebar] button[aria-label="New thread"]',
       );
-      guardNavigation();
+      releaseDraft();
       button.click();
       return;
     }
@@ -437,7 +586,7 @@ function execute({
     )
       throw Error("Open a local T3 composer");
     if (["next", "previous", "diff"].includes(action)) {
-      if (action !== "diff") guardNavigation();
+      if (action !== "diff") releaseDraft();
       editor.blur();
       if (action === "diff") press("d", "KeyD", { ctrlKey: true });
       else if (action === "next")
@@ -446,10 +595,11 @@ function execute({
       return;
     }
     if (action === "draft") {
-      if (read() && !ownsDraft()) throw Error("Existing draft");
       editor.focus();
+      if (document.activeElement !== editor) throw Error("Cannot focus draft");
+      const before = raw();
       if (editor.matches("textarea"))
-        editor.setSelectionRange(read().length, read().length);
+        editor.setSelectionRange(before.length, before.length);
       else {
         const range = document.createRange();
         range.selectNodeContents(editor);
@@ -457,8 +607,9 @@ function execute({
         getSelection().removeAllRanges();
         getSelection().addRange(range);
       }
-      const expected = [read(), text].filter(Boolean).join(" ");
-      document.execCommand("insertText", false, (read() ? " " : "") + text);
+      const addition = (/\S$/.test(before) ? " " : "") + text;
+      const expected = (before + addition).trim();
+      document.execCommand("insertText", false, addition);
       if (read() !== expected) throw Error("Check draft");
       globalThis.dexterDraft = {
         editor,
@@ -466,7 +617,7 @@ function execute({
         text: expected,
         token,
       };
-      return;
+      return { drafted: true };
     }
     if (!ownsDraft()) throw Error("No matching Dexter draft");
     if (
@@ -772,6 +923,15 @@ async function dispatch(message, scheduled, { job, source }) {
     job.shown = true;
     return status("CFM", "Say Confirm or Cancel within ten seconds");
   }
+  if (action === "tabKey" && result.result?.tab) {
+    port.postMessage("\t");
+    if (!message.token) return;
+    const [completion] = await chrome.scripting.executeScript({
+      target: { tabId: tabs[index].id, documentIds: [result.documentId] },
+      func: () => globalThis.dexterTab?.done,
+    });
+    if (current !== generation || completion?.result !== true) return;
+  }
   if (typeof result.result === "string") port.postMessage(result.result);
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
@@ -799,9 +959,9 @@ async function dispatch(message, scheduled, { job, source }) {
     } else if (result.result?.clicked) sent();
     else throw Error("Draft no longer available");
   }
-  if (action === "draft" && message.token) {
+  if ((result.result?.drafted || result.result?.tab) && message.token) {
     pending = { tab: tabs[index].id, token: message.token };
-    status("4s", "Sending after four seconds of silence. Speak to interrupt.");
+    status("2s", "Sending after two seconds of silence. Speak to interrupt.");
   }
 }
 

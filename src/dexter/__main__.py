@@ -51,11 +51,12 @@ def keyboard(
 
     ev: Any = import_module("evdev")
     keys: dict[str, int] = {
-        name: getattr(ev.ecodes, "KEY_" + name) for name in KEY_NAMES
+        name: getattr(ev.ecodes, "KEY_" + name) for name in KEY_NAMES | {"ENTER"}
     }
     hints = {c: keys[c.upper()] for c in "abcdefghijklmnopqrstuvwxyz"}
     hints["!"] = keys["ESC"]
     hints["\t"] = keys["TAB"]
+    hints["\r"] = keys["ENTER"]
     try:
         with ev.UInput(
             {ev.ecodes.EV_KEY: list(keys.values())}, name="Dexter keyboard"
@@ -87,7 +88,9 @@ def keyboard(
                 if isinstance(hint, str) and ":" in hint:
                     press_chord(device, ev.ecodes.EV_KEY, keys, hint, shortcuts)
                     continue
-                if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!|\t", hint):
+                if isinstance(hint, str) and (
+                    hint in hints or re.fullmatch("[a-z]{1,4}", hint)
+                ):
                     for letter in hint:
                         for value in (1, 0):
                             device.write(ev.ecodes.EV_KEY, hints[letter], value)

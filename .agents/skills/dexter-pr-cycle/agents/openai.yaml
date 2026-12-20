@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dexter PR Cycle"
+  short_description: "Review and test Dexter locally before merging"
+  default_prompt: "Use $dexter-pr-cycle to take a Dexter PR through review and a live local trial before merge approval."

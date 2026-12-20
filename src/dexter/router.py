@@ -23,6 +23,13 @@ WORDS: dict[str, str] = dict(
 )
 WORDS.update(alfa="a", juliett="j", whisky="w")
 
+PALETTE = (
+    "open palette",
+    "open the palette",
+    "open command palette",
+    "open the command palette",
+)
+
 # One vocabulary for routing and for the spoken help panel.
 GROUPS = {
     "Phrase help": {
@@ -70,11 +77,13 @@ GROUPS = {
         ),
     },
     "T3 navigation": {
+        "acceptSelection": ("select that", "go with this issue", "apply search"),
         "next": ("next thread",),
         "previous": ("previous thread",),
         "diff": ("show changes", "toggle diff"),
     },
     "Chrome and Vimium": {
+        "enterKey": ("enter",),
         "tabKey": ("tab", "press tab", "hit tab"),
         "up": ("scroll up",),
         "down": ("scroll down",),
@@ -126,6 +135,7 @@ class Router:
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
         groups["T3 prompts"].append(["Dictate literally … (manual send)"])
+        groups["T3 navigation"].append(list(PALETTE))
         groups["T3 navigation"].extend(
             [list(v[:1]) for v in navigation.COMMANDS.values()]
         )
@@ -204,9 +214,13 @@ class Router:
         if command := COMMANDS.get(key):
             if command == "help":
                 return self.help_message()
+            if command == "tabKey" and self.automatic:
+                return {"action": command, "token": secrets.token_hex(12)}
             if command in {"autoOn", "autoOff"}:
                 self.automatic = command == "autoOn"
             return {"action": command}
+        if key in PALETTE:
+            key = "control k"
         if chord := parse_chord(key):
             return self.shortcuts.request(chord)
         if key.startswith("click "):
