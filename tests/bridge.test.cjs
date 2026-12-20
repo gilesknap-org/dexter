@@ -345,3 +345,13 @@ test("Tab requests one native key without blurring the composer", () => {
   b.context.document.hasFocus = () => false;
   assert.match(b.run({ action: "tabKey" }).failure, /Focus Chrome/);
 });
+
+test("keyboard shortcuts require page focus and preserve the caret", () => {
+  const b = browser();
+  b.context.document.activeElement = { blur: () => assert.fail("focus moved") };
+  const chord = { action: "keyChord", text: "key:LEFTCTRL+X" };
+  assert.equal(b.run(chord), chord.text);
+  b.context.document.hasFocus = () => false;
+  assert.match(b.run(chord).failure, /Focus Chrome/);
+  assert.equal(b.sent(), 0);
+});

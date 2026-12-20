@@ -15,6 +15,7 @@ from threading import Event, Thread
 from typing import Any
 
 from . import __version__
+from .keys import KEY_NAMES, press_chord
 from .router import Router
 
 CONFIG = Path.home() / ".config/dexter"
@@ -46,13 +47,14 @@ def keyboard(busy: Event) -> None:
 
     ev: Any = import_module("evdev")
     keys: dict[str, int] = {
-        c: getattr(ev.ecodes, "KEY_" + c.upper()) for c in "abcdefghijklmnopqrstuvwxyz"
+        name: getattr(ev.ecodes, "KEY_" + name) for name in KEY_NAMES
     }
-    keys["!"] = ev.ecodes.KEY_ESC
-    keys["\t"] = ev.ecodes.KEY_TAB
+    hints = {c: keys[c.upper()] for c in "abcdefghijklmnopqrstuvwxyz"}
+    hints["!"] = keys["ESC"]
+    hints["\t"] = keys["TAB"]
     try:
         with ev.UInput(
-            {ev.ecodes.EV_KEY: list(keys.values())}, name="Dexter hints"
+            {ev.ecodes.EV_KEY: list(keys.values())}, name="Dexter keyboard"
         ) as device:
             while header := sys.stdin.buffer.read(4):
                 size = struct.unpack("=I", header)[0]
@@ -73,10 +75,13 @@ def keyboard(busy: Event) -> None:
                         busy.clear()
                     status(hint)
                     continue
+                if isinstance(hint, str) and hint.startswith("key:"):
+                    press_chord(device, ev.ecodes.EV_KEY, keys, hint)
+                    continue
                 if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!|\t", hint):
                     for letter in hint:
                         for value in (1, 0):
-                            device.write(ev.ecodes.EV_KEY, keys[letter], value)
+                            device.write(ev.ecodes.EV_KEY, hints[letter], value)
                             device.syn()
                             time.sleep(0.02)
     finally:

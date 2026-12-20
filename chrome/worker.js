@@ -127,6 +127,7 @@ function execute({ action, text, token, retryId }) {
       return;
     }
     // Keep the caret in the composer so T3 can accept a completion.
+    if (action === "keyChord") return text;
     if (action === "tabKey") return "\t";
     if (action === "hints") {
       document.activeElement?.blur();

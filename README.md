@@ -51,6 +51,19 @@ The CPU runs both models. No model service or API key is needed.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
+### Spoken keyboard
+
+Say one shortcut at a time, optionally starting with “press” or “hit”.
+Combine Control, Alt and Shift with a letter, digit, F1–F12 or named key.
+Examples include “Control C”, “Alt X”, “Control Shift P” and “Shift Tab”.
+Say “Space”, “Escape”, “Backspace”, “Arrow down”, “Page up” or “Page down”
+on their own. Prefix single letters, digits, Home, End and Delete with “press”.
+“Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
+
+Keep Chrome focused. Dexter uses a Linux virtual keyboard, so desktop shortcuts
+can take precedence over the web page. A keyboard edit changes the draft and
+can invalidate Dexter’s automatic send. No clipboard contents go to the router.
+
 ### Voice command reference
 
 Say **“Hey Dexter, show phrases”** to open the command list on the current
@@ -67,6 +80,7 @@ commands leave the draft alone. Chrome internal pages cannot display the panel.
 
 After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at
 least four words can trigger a WAIT badge even without final punctuation.
+The short reply “Yes, do that” also qualifies.
 Dexter checks for common unfinished endings, then waits for four seconds of
 quiet audio after transcription. Speech detection cancels the pending send.
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
