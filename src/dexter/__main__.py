@@ -68,6 +68,15 @@ def keyboard() -> None:
         os.kill(os.getpid(), signal.SIGINT)
 
 
+def status(event: str) -> None:
+    """Keep just the latest event, without prompt text or microphone audio."""
+    try:
+        CONFIG.mkdir(parents=True, exist_ok=True)
+        (CONFIG / "status").write_text(f"{time.strftime('%T')} {event}\n")
+    except OSError:
+        pass
+
+
 def emit(message: dict[str, str]) -> None:
     data = json.dumps(message).encode()
     sys.stdout.buffer.write(struct.pack("=I", len(data)) + data)
@@ -99,6 +108,7 @@ def main(args: Sequence[str] | None = None) -> None:
         router.classify = classifier()
     if native:
         Thread(target=keyboard, daemon=True).start()
+        status("starting")
         emit({"action": "sleep"})
     if options.mode == "simulate":
         lines = sys.stdin
@@ -109,12 +119,19 @@ def main(args: Sequence[str] | None = None) -> None:
     try:
         for line in lines:
             action = router.route(line)
+            if native:
+                status(action["action"] if action else "sleeping")
             if action and native:
                 emit(action)
             elif not native:
                 print(action or "Sleeping", flush=True)
     except KeyboardInterrupt:
-        pass
+        if native:
+            status("stopped")
+    except Exception as error:
+        if native:
+            status(type(error).__name__)
+        raise
 
 
 if __name__ == "__main__":
