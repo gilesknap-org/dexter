@@ -39,11 +39,14 @@ The CPU runs both models. No model service or API key is needed.
 - Say “next thread”, “previous thread”, “toggle diff”, “scroll down” or
   “scroll up”. Switch with “next tab” or “previous tab”.
 - Say “Tab”, “press Tab” or “hit Tab” by itself to press the Tab key once.
-  In the T3 composer this accepts an available completion. Without a suggestion,
-  the focused control handles Tab normally. “Next tab” still switches browser tabs.
+  In the focused T3 composer this accepts an available completion. Say “send it”
+  to submit it, or with auto send enabled, pause for two seconds. If Tab
+  moves focus or leaves the text unchanged, it starts no countdown.
+  “Next tab” still switches browser tabs.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
-- Other speech goes into an empty T3 composer or appends to Dexter's draft.
+- Other speech appends to the T3 composer, including text you typed yourself.
+  Send and discard then apply to the entire combined prompt.
   Wait until the text appears, review it, then say “send it” by itself.
   “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
   as separate utterances. These only send a Dexter draft in T3. They never

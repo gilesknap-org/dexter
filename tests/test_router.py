@@ -197,3 +197,13 @@ def test_tab_key_is_distinct_from_browser_tabs_and_dictation():
     assert r.route("Previous tab") == {"action": "prevTab"}
     prompt = "Explain what the tab key does"
     assert r.route(prompt) == {"action": "draft", "text": prompt}
+
+
+def test_tab_completion_arms_silence_only_in_automatic_mode():
+    r = Router(awake=True, automatic=True)
+    first = r.route("Hit tab")
+    second = r.route("Press tab")
+    assert first and second and first["action"] == second["action"] == "tabKey"
+    assert first["token"] != second["token"]
+    r.route("Disable automatic sending")
+    assert r.route("Hit tab") == {"action": "tabKey"}

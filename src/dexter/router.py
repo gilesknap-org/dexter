@@ -187,6 +187,8 @@ class Router:
         if command := COMMANDS.get(key):
             if command == "help":
                 return self.help_message()
+            if command == "tabKey" and self.automatic:
+                return {"action": command, "token": secrets.token_hex(12)}
             if command in {"autoOn", "autoOff"}:
                 self.automatic = command == "autoOn"
             return {"action": command}

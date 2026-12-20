@@ -11,7 +11,9 @@ function browser(label = "Send message") {
       this[name] = fn;
     },
     checkVisibility: () => true,
-    focus() {},
+    focus() {
+      context.document.activeElement = this;
+    },
     matches: () => true,
     setSelectionRange() {},
   };
@@ -528,4 +530,76 @@ test("disconnect while document verification is in flight invalidates the result
   release();
   await decision;
   assert.deepEqual(b.messages, ["shown:abc", "dismiss:abc"]);
+});
+
+test("append to typed or edited text and track the combined draft", () => {
+  for (const prefix of ["Typed", "Typed  ", "Typed\n"]) {
+    const b = browser();
+    b.editor.value = prefix;
+    b.editor.setSelectionRange = (start, end) => {
+      assert.equal(start, prefix.length);
+      assert.equal(end, prefix.length);
+    };
+    b.run({ action: "draft", text: "more" });
+    assert.equal(b.editor.value, (prefix === "Typed" ? "Typed " : prefix) + "more");
+    b.run({ action: "send" });
+    assert.equal(b.sent(), 1);
+  }
+});
+
+function completionBrowser(accept) {
+  const b = busyBrowser();
+  b.setLabel("Send message");
+  const c = b.context;
+  Object.assign(c, { AbortController, setTimeout, clearTimeout });
+  b.editor.focus();
+  c.nativePort = {
+    postMessage(key) {
+      if (key === "send-clicked") return;
+      assert.equal(key, "\t");
+      b.editor.keydown({ key: "Tab", isTrusted: true, defaultPrevented: true });
+      accept(b);
+    },
+  };
+  vm.runInContext("port = nativePort", c);
+  c.chrome.scripting.executeScript = async ({ args, func }) => [
+    { documentId: "original", result: await func(...(args || [])) },
+  ];
+  return b;
+}
+
+test("accepted Tab supports manual and automatic send exactly once", async () => {
+  for (const token of [undefined, "completion"]) {
+    const b = completionBrowser(({ editor }) => {
+      setTimeout(() => {
+        editor.value = "Suggested prompt";
+      }, 35);
+    });
+    await b.route({ action: "tabKey", token });
+    assert.equal(await b.context.dexterTab.done, true);
+    if (token) assert.equal(b.badge(), "2s");
+    assert.equal(b.sent(), 0);
+    const send = { action: token ? "autoSend" : "send", token };
+    await b.route(send);
+    b.run(send);
+    assert.equal(b.sent(), 1);
+  }
+});
+
+test("unchanged Tab or lost focus cannot authorize existing text", async () => {
+  for (const accept of [
+    () => {},
+    ({ editor }) => {
+      editor.value = "Changed";
+      editor.blur();
+    },
+  ]) {
+    const b = completionBrowser(accept);
+    b.editor.value = "Unrelated";
+    await b.route({ action: "tabKey", token: "test" });
+    assert.notEqual(b.badge(), "2s");
+    await b.route({ action: "autoSend", token: "test" });
+    b.run({ action: "send" });
+    assert.equal(b.sent(), 0);
+  }
 });

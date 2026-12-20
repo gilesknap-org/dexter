@@ -10,6 +10,7 @@ function execute({
   chime,
 }) {
   try {
+    globalThis.dexterTab?.cancel();
     const active = globalThis.dexterPrompt;
     if (action === "dismiss" || action === "verify") {
       if (!active || active.request !== request) return false;
@@ -226,7 +227,8 @@ function execute({
       document.title.includes("T3 Code");
     const form = document.querySelector("[data-chat-composer-form]");
     const editor = form?.querySelector('[contenteditable="true"], textarea');
-    const read = () => (editor.value ?? editor.innerText).trim();
+    const raw = () => editor.value ?? editor.innerText;
+    const read = () => raw().trim();
     const previous = globalThis.dexterDraft;
     const ownsDraft = () =>
       previous &&
@@ -262,7 +264,60 @@ function execute({
     }
     // Keep the caret in the composer so T3 can accept a completion.
     if (action === "keyChord") return text;
-    if (action === "tabKey") return "\t";
+    if (action === "tabKey") {
+      if (
+        !t3 ||
+        !editor ||
+        document.activeElement !== editor ||
+        !editor.checkVisibility() ||
+        document.querySelector("dialog[open], [aria-modal=true]")
+      )
+        return "\t";
+
+      // The native key arrives after this injection returns. Only adopt a
+      // changed composer when T3 handled Tab and retained focus.
+      const url = location.href;
+      const before = read();
+      const controller = new AbortController();
+      const { signal } = controller;
+      const cancel = () => controller.abort();
+      const done = new Promise((resolve) => {
+        const timer = setTimeout(cancel, 1000);
+        signal.addEventListener("abort", () => {
+          clearTimeout(timer);
+          resolve(false);
+        });
+        editor.addEventListener("blur", cancel, { signal });
+        editor.addEventListener(
+          "keydown",
+          (event) => {
+            if (!event.isTrusted || event.key !== "Tab" || event.repeat)
+              return cancel();
+            editor.addEventListener("keydown", cancel, { capture: true, signal });
+            // Allow a delayed render, but stop on any further keystroke.
+            const capture = () => {
+              if (
+                signal.aborted ||
+                !event.defaultPrevented ||
+                !document.hasFocus() ||
+                document.activeElement !== editor ||
+                location.href !== url
+              )
+                return cancel();
+              const text = read();
+              if (!text || text === before) return setTimeout(capture, 25);
+              globalThis.dexterDraft = { editor, url, text, token };
+              resolve(true);
+              cancel();
+            };
+            setTimeout(capture, 0);
+          },
+          { capture: true, once: true, signal },
+        );
+      });
+      globalThis.dexterTab = { done, cancel };
+      return { tab: true };
+    }
     if (action === "hints") {
       document.activeElement?.blur();
 
@@ -296,10 +351,11 @@ function execute({
       return;
     }
     if (action === "draft") {
-      if (read() && !ownsDraft()) throw Error("Existing draft");
       editor.focus();
+      if (document.activeElement !== editor) throw Error("Cannot focus draft");
+      const before = raw();
       if (editor.matches("textarea"))
-        editor.setSelectionRange(read().length, read().length);
+        editor.setSelectionRange(before.length, before.length);
       else {
         const range = document.createRange();
         range.selectNodeContents(editor);
@@ -307,8 +363,9 @@ function execute({
         getSelection().removeAllRanges();
         getSelection().addRange(range);
       }
-      const expected = [read(), text].filter(Boolean).join(" ");
-      document.execCommand("insertText", false, (read() ? " " : "") + text);
+      const addition = (/\S$/.test(before) ? " " : "") + text;
+      const expected = (before + addition).trim();
+      document.execCommand("insertText", false, addition);
       if (read() !== expected) throw Error("Check draft");
       globalThis.dexterDraft = {
         editor,
@@ -602,6 +659,15 @@ async function dispatch(message, scheduled, job) {
     job.shown = true;
     return status("CFM", "Say Confirm or Cancel within ten seconds");
   }
+  if (action === "tabKey" && result.result?.tab) {
+    port.postMessage("\t");
+    if (!message.token) return;
+    const [completion] = await chrome.scripting.executeScript({
+      target: { tabId: tabs[index].id, documentIds: [result.documentId] },
+      func: () => globalThis.dexterTab?.done,
+    });
+    if (current !== generation || completion?.result !== true) return;
+  }
   if (typeof result.result === "string") port.postMessage(result.result);
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
@@ -615,7 +681,7 @@ async function dispatch(message, scheduled, job) {
     } else if (result.result?.clicked) sent();
     else throw Error("Draft no longer available");
   }
-  if (action === "draft" && message.token) {
+  if ((action === "draft" || result.result?.tab) && message.token) {
     pending = { tab: tabs[index].id, token: message.token };
     status("2s", "Sending after two seconds of silence. Speak to interrupt.");
   }
