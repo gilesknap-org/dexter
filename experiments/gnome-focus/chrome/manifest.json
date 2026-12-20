@@ -1,0 +1,6 @@
+{
+  "manifest_version": 3,
+  "name": "Dexter isolated window test",
+  "version": "1",
+  "background": {"service_worker": "worker.js"}
+}
