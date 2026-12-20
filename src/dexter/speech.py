@@ -1,0 +1,84 @@
+"""Local speech pipeline. PipeWire streams 16 kHz mono PCM."""
+
+import hashlib
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+CACHE = Path.home() / ".cache/dexter"
+MODEL = "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming"
+BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
+ASR_HASH = "99f63605b3a85a54c250c0869670a687b7d6598a47bf2421515e1f839a76e150"
+VAD_HASH = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+
+
+def download() -> None:
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=CACHE) as tmp:
+        for name, digest in [
+            (MODEL + ".tar.bz2", ASR_HASH),
+            ("silero_vad.onnx", VAD_HASH),
+        ]:
+            path = Path(tmp) / name
+            urllib.request.urlretrieve(BASE + name, path)
+            with path.open("rb") as f:
+                if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                    raise ValueError(f"Checksum mismatch for {name}")
+            if name.endswith(".onnx"):
+                path.replace(CACHE / name)
+            else:
+                with tarfile.open(path) as archive:
+                    archive.extractall(CACHE, filter="data")
+
+
+def recognize(samples: Any, recognizer: Any) -> str:
+    stream = recognizer.create_stream()
+    stream.accept_waveform(16000, samples)
+    recognizer.decode_stream(stream)
+    return str(stream.result.text).strip()
+
+
+def listen() -> Iterator[str]:
+    from importlib import import_module
+
+    so: Any = import_module("sherpa_onnx")
+    folder = CACHE / MODEL
+    if not (folder / "tokens.txt").exists() or not (CACHE / "silero_vad.onnx").exists():
+        raise SystemExit("Run dexter download first")
+    recognizer = so.OfflineRecognizer.from_transducer(
+        encoder=str(folder / "encoder.int8.onnx"),
+        decoder=str(folder / "decoder.int8.onnx"),
+        joiner=str(folder / "joiner.int8.onnx"),
+        tokens=str(folder / "tokens.txt"),
+        num_threads=4,
+        provider="cpu",
+        model_type="nemo_transducer",
+    )
+    config = so.VadModelConfig()
+    config.provider = "cpu"
+    config.silero_vad.model = str(CACHE / "silero_vad.onnx")
+    config.silero_vad.min_silence_duration = 0.85
+    config.silero_vad.max_speech_duration = 28
+    vad = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
+    cmd = ["pw-record", "--rate=16000", "--channels=1", "--format=s16", "--raw", "-"]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+        assert proc.stdout
+        try:
+            while len(block := proc.stdout.read(1024)) == 1024:
+                vad.accept_waveform(
+                    np.frombuffer(block, dtype="<i2").astype("float32") / 32768
+                )
+                while not vad.empty():
+                    text = recognize(vad.front.samples, recognizer)
+                    vad.pop()
+                    if text:
+                        yield text
+            raise RuntimeError("Audio stream ended")
+        finally:
+            proc.terminate()

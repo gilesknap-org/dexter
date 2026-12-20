@@ -1,0 +1,66 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+
+function browser() {
+  let sent = 0;
+  const editor = {
+    value: "",
+    checkVisibility: () => true,
+    focus() {},
+    matches: () => true,
+    setSelectionRange() {},
+  };
+  const form = {
+    querySelector: () => editor,
+    querySelectorAll: () => [
+      {
+        checkVisibility: () => true,
+        getAttribute: () => "Send message",
+        click: () => sent++,
+      },
+    ],
+  };
+  const context = vm.createContext({
+    chrome: { action: { onClicked: { addListener() {} } } },
+    location: { origin: "http://127.0.0.1:3773", href: "/thread/1" },
+    document: {
+      title: "T3 Code",
+      hasFocus: () => true,
+      querySelector: (s) => (s.startsWith("[data-chat") ? form : null),
+      execCommand: (_cmd, _ui, value) => {
+        editor.value += value;
+      },
+    },
+  });
+  vm.runInContext(fs.readFileSync("chrome/worker.js", "utf8"), context);
+  return { context, editor, sent: () => sent, run: context.execute };
+}
+
+test("draft pauses append and Send cannot be replayed", () => {
+  const b = browser();
+  b.run({ action: "draft", text: "Review" });
+  b.run({ action: "draft", text: "the patch" });
+  assert.equal(b.editor.value, "Review the patch");
+  assert.equal(b.sent(), 0);
+  b.run({ action: "send" });
+  b.run({ action: "send" });
+  assert.equal(b.sent(), 1);
+});
+test("refuse edited and cross-thread drafts", () => {
+  const b = browser();
+  b.run({ action: "draft", text: "Test" });
+  b.context.location.href = "/thread/2";
+  b.run({ action: "send" });
+  b.context.location.href = "/thread/1";
+  b.editor.value = "other";
+  b.run({ action: "send" });
+  assert.equal(b.sent(), 0);
+});
+test("no dictation in an unrelated tab", () => {
+  const b = browser();
+  b.context.location.origin = "https://example.org";
+  b.run({ action: "draft", text: "Private" });
+  assert.equal(b.editor.value, "");
+});
