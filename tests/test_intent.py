@@ -531,3 +531,22 @@ def test_clear_without_a_menu_does_not_arm_sending():
         "filterFile": "",
         "filterSlug": "",
     }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Okay, now close the left sidebar.",
+        "Alright, switch to the other thread.",
+        "So go back to the previous thread.",
+        "Now open the diff panel.",
+        "Right, hide the sidebar for now.",
+        "Hey, could you close the sidebar because it is in the way?",
+        "Actually, just switch threads because this one is stuck.",
+        "And then please discard the draft because it is wrong.",
+        "Well, could you move to the next thread because this one is done?",
+    ],
+)
+def test_filler_prefixed_controls_are_held(text: str):
+    router = Router(awake=True, hybrid=True, automatic=True)
+    assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}

@@ -436,18 +436,28 @@ class Router:
         if key == "clear" or key.startswith("filter "):
             draft.update(selection_terms(text))
             return draft
-        # A reason attached to a UI request does not make it coding prose.
+        # Normalize fillers only for the hold check. Never use the stripped
+        # phrase to execute a command or replace the original dictation.
+        request = re.sub(
+            r"^(?:(?:um|uh|okay|ok|alright|all right|so|now|right|actually|"
+            r"hey|just|well|then|and) )+",
+            "",
+            nav_key,
+        )
         if (
             self.hybrid
             and self.automatic
-            and discussion(key)
+            and (
+                request != nav_key
+                or re.search(r"\b(?:because|why|reasons?|explanations?|how)\b", key)
+            )
             and re.match(
                 r"^(?:open|close|hide|show|switch|toggle|expand|collapse|discard|"
                 r"clear|cancel|send|dismiss|navigate|jump|restore|go|take|bring|"
                 r"move to|move me|return|hop|head|pull|put|tuck|reveal|display)\b.*"
                 r"\b(?:side ?bar|panels?|panes?|tabs?|threads?|chats?|conversation|"
                 r"draft|message|prompt|help|phrases?|window|menu|back|forward|t3)\b",
-                control_phrase(nav_key),
+                control_phrase(request),
             )
         ):
             draft["manual"] = "yes"
@@ -521,14 +531,17 @@ def discussion(key: str) -> bool:
     """Explanations and reports about controls are normal dictation."""
     return bool(
         re.search(
-            r"\b(?:why|because|reason|explanation|what caused|how (?!many\b)|"
-            r"what (?:does|did|happens|would happen)|thread (?:pool|safety)|"
+            r"^(?:why|what caused|how(?! many\b)|"
+            r"what (?:does|did|happens|would happen)|"
+            r"is there (?:a reason|an explanation)|"
+            r"can you tell me how)\b|\b(?:thread (?:pool|safety)|"
             r"(?:worker|separate|blocking|background) thread)\b",
             key,
         )
         or re.match(
             r"^(?:i (?:think|thought|noticed|said|tried|was|am|have|m|don t|can t)|"
             r"we (?:are|were|should|have|need to discuss)|let s (?:discuss|talk)|"
+            r"(?:this|that|it) [a-z0-9 ]*\b(?:mentions|describes|discusses)|"
             r"it (?:seems|looks|was|is)|the (?:commands?|threads?|help|switch) "
             r"(?:is|are|was|were|does|did|seems|should|works?|stopped))\b",
             key,
@@ -538,14 +551,6 @@ def discussion(key: str) -> bool:
 
 def uncertain_control(key: str) -> bool:
     """Hold command-like fragments and requests, not incidental vocabulary."""
-    if len(key.split()) > 4 and not re.search(
-        r"^(?:please|dexter|show|hide|switch|open|close|go|move|restore|jump|"
-        r"take|put|bring|return|navigate|toggle|give|list|where|which|who|"
-        r"could|would|can|will|should|let s|i (?:want|need|d like)|wouldn t)\b"
-        r"|\b(?:please|for me|right now)$",
-        key,
-    ):
-        return False
     return bool(
         re.search(
             r"\b(?:t3|side ?bar|panels?|panes?|details?|threads?|chats?|agents?|"
