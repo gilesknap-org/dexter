@@ -171,7 +171,7 @@ test("unpunctuated draft waits for silence and submits once", async () => {
     text: "Tell me a joke about C programmers",
     token: "test",
   });
-  assert.equal(badge, "4s");
+  assert.equal(badge, "2s");
   assert.equal(b.sent(), 0);
   await route({ action: "autoSend", token: "test" });
   assert.equal(badge, "OK");
