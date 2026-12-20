@@ -28,7 +28,7 @@ mode enabled and click the circular reload arrow on the Dexter card. Return to
 your T3 tab and start Dexter again. Hover over the badge to check the running
 version. The toolbar icon alone only restarts the Python listener.
 
-Click the extension once to start. The … badge means the model is loading.
+Click the extension once to start. The `...` badge means the model is loading.
 Wait for ZZ before speaking. Clicking again turns the microphone off.
 ZZ waits for “Hey Dexter” or “Dexter” alone. ON accepts speech,
 and ? indicates a problem (hover for details). You can also say “Hey Dexter, scroll up” in one breath. Pause after each command. A custom wake phrase disables the single-word fallback.
@@ -78,7 +78,8 @@ on their own. Prefix single letters, digits, Home, End and Delete with “press�
 “Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
 
 Keep Chrome focused. Dexter uses a Linux virtual keyboard, so desktop shortcuts
-can take precedence over the web page. A keyboard edit changes the draft and
+can take precedence over the web page. For example, Alt+F4 can close a window
+and Ctrl+Alt+F2 can switch to a different virtual console. A keyboard edit changes the draft and
 can invalidate Dexter’s automatic send. No clipboard contents go to the router.
 
 ### Voice command reference

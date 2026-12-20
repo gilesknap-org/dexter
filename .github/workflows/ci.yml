@@ -27,11 +27,18 @@ jobs:
       runs-on: ${{ matrix.runs-on }}
       python-version: ${{ matrix.python-version }}
 
+  chrome:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test Chrome bridge
+        run: node --test tests/bridge.test.cjs
+
   dist:
     uses: ./.github/workflows/_dist.yml
   
   release:
-    needs: [dist, test]
+    needs: [dist, test, lint, chrome]
     if: github.ref_type == 'tag'
     uses: ./.github/workflows/_release.yml
     permissions:
