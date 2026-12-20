@@ -142,3 +142,23 @@ def test_clipped_wake_requires_standalone_name():
     custom = Router(wake="Hey Juno")
     assert custom.route("Dexter") is None
     assert custom.route("Juno") is None
+
+
+def test_phrase_help_uses_live_vocabulary_and_never_arms_send():
+    import json
+
+    from dexter.router import GROUPS
+
+    r = Router(wake="Hello Juno", sleep="Goodnight Juno", automatic=True)
+    assert r.route("Show phrases") is None
+    for phrase in ("Hello Juno, show phrases", "Phrase help", "What can I say?"):
+        message = r.route(phrase)
+        assert message and message["action"] == "help" and "token" not in message
+        groups = json.loads(message["text"])
+        assert groups["Listening"] == [["Hello Juno"], ["Goodnight Juno"]]
+        for title, commands in GROUPS.items():
+            for expected, aliases in commands.items():
+                assert list(aliases) in groups[title]
+                for alias in aliases:
+                    assert (r.route(alias) or {})["action"] == expected
+    assert (r.route("Explain how to show phrases") or {})["action"] == "draft"

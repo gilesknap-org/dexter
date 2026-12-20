@@ -46,6 +46,18 @@ The CPU runs both models. No model service or API key is needed.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
+### Voice command reference
+
+Say **“Hey Dexter, show phrases”** to open the command list on the current
+T3 or web page. When already awake, you can also say **“What can I say?”**,
+**“Phrase help”** or **“Show commands”**. The panel uses your configured wake
+and sleep phrases and lists the local command aliases.
+
+Say **“Scroll down”** or **“Scroll up”** to read the list, then **“Close help”**
+to return to the page. Escape and the close button work too. Opening help
+cancels pending automatic submission. While help is open, dictation and send
+commands leave the draft alone. Chrome internal pages cannot display the panel.
+
 ### Conversational sending (experimental)
 
 After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at

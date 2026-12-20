@@ -1,5 +1,6 @@
 """Route complete utterances without giving speech arbitrary keyboard access."""
 
+import json
 import re
 import secrets
 from collections.abc import Callable
@@ -20,28 +21,80 @@ WORDS: dict[str, str] = dict(
 )
 WORDS.update(alfa="a", juliett="j", whisky="w")
 
-COMMANDS = {
-    "next thread": "next",
-    "previous thread": "previous",
-    "show changes": "diff",
-    "toggle diff": "diff",
-    "scroll up": "up",
-    "scroll down": "down",
-    "show links": "hints",
-    "next tab": "nextTab",
-    "previous tab": "prevTab",
-    "send it": "send",
-    "send prompt": "send",
-    "send the prompt": "send",
-    "hit enter": "send",
-    "press enter": "send",
-    "discard draft": "discard",
-    "cancel": "cancel",
+# One vocabulary for routing and for the spoken help panel.
+GROUPS = {
+    "Phrase help": {
+        "help": (
+            "show phrases",
+            "phrase help",
+            "show commands",
+            "what can I say",
+            "show help",
+        ),
+        "closeHelp": ("close help", "hide phrases", "close phrases", "hide help"),
+    },
+    "T3 prompts": {
+        "send": (
+            "send it",
+            "send now",
+            "send prompt",
+            "send the prompt",
+            "hit enter",
+            "press enter",
+        ),
+        "hold": ("wait", "hold on", "cancel send", "don't send yet"),
+        "discard": ("discard draft",),
+    },
+    "Automatic sending": {
+        "autoOn": (
+            "auto send on",
+            "enable auto send",
+            "enable automatic sending",
+            "turn on auto send",
+            "turn automatic sending on",
+            "start auto sending",
+            "send automatically",
+            "enable automatic submission",
+        ),
+        "autoOff": (
+            "auto send off",
+            "disable auto send",
+            "disable automatic sending",
+            "turn off auto send",
+            "turn automatic sending off",
+            "stop auto sending",
+            "send manually",
+            "disable automatic submission",
+        ),
+    },
+    "T3 navigation": {
+        "next": ("next thread",),
+        "previous": ("previous thread",),
+        "diff": ("show changes", "toggle diff"),
+    },
+    "Chrome and Vimium": {
+        "up": ("scroll up",),
+        "down": ("scroll down",),
+        "nextTab": ("next tab",),
+        "prevTab": ("previous tab",),
+        "hints": ("show links",),
+        "cancel": ("cancel",),
+    },
 }
 
 
 def normalize(text: str) -> str:
-    return " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    return " ".join(re.findall(r"[a-z0-9]+", text.lower())).replace(
+        "autosend", "auto send"
+    )
+
+
+COMMANDS = {
+    normalize(phrase): action
+    for group in GROUPS.values()
+    for action, phrases in group.items()
+    for phrase in phrases
+}
 
 
 @dataclass
@@ -60,6 +113,16 @@ class Router:
         ):
             raise ValueError("Choose distinct, nonempty wake and sleep phrases")
 
+    def help_message(self) -> dict[str, str]:
+        wake = [self.wake]
+        if normalize(self.wake) == "hey dexter":
+            wake.append("Dexter")
+        groups = {"Listening": [wake, [self.sleep]]}
+        for title, actions in GROUPS.items():
+            groups[title] = [list(phrases) for phrases in actions.values()]
+        groups["Chrome and Vimium"].append(["click Delta Foxtrot (DF)"])
+        return {"action": "help", "text": json.dumps(groups)}
+
     def route(self, text: str) -> dict[str, str] | None:
         key = normalize(text)
         if key == normalize(self.sleep):
@@ -75,18 +138,20 @@ class Router:
         prefix = wake + " "
         if key.startswith(prefix):
             command = COMMANDS.get(key.removeprefix(prefix))
+            if command == "help":
+                self.awake = True
+                return self.help_message()
             if command in ACTIONS:
                 self.awake = True
                 return {"action": command}
         if not self.awake or not key:
             return None
-        if re.fullmatch(r"(enable|disable) (automatic sending|auto ?send)", key):
-            self.automatic = key.startswith("enable")
-            return {"action": "autoOn" if self.automatic else "autoOff"}
-        if key in {"hold on", "wait", "cancel send"}:
-            return {"action": "hold"}
-        if key in COMMANDS:
-            return {"action": COMMANDS[key]}
+        if command := COMMANDS.get(key):
+            if command == "help":
+                return self.help_message()
+            if command in {"autoOn", "autoOff"}:
+                self.automatic = command == "autoOn"
+            return {"action": command}
         if key.startswith("click "):
             parts = key.split()[1:]
             hint = "".join(WORDS.get(p, p) for p in parts)

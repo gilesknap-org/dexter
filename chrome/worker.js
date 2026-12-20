@@ -2,6 +2,91 @@
 function execute({ action, text, token }) {
   try {
     if (!document.hasFocus()) throw Error("Focus Chrome first");
+    const help = globalThis.dexterHelp;
+    if (action === "closeHelp") {
+      help?.dialog.close();
+      return;
+    }
+    if (help?.dialog.open) {
+      if (action === "up" || action === "down")
+        help.body.scrollBy({
+          top: (action === "up" ? -1 : 1) * help.body.clientHeight * 0.8,
+        });
+      else if (action === "help") help.body.scrollTop = 0;
+      else
+        throw Error("Say Close help before dictating or using page controls");
+      return;
+    }
+    if (action === "help") {
+      const host = document.createElement("div");
+      const root = host.attachShadow({ mode: "closed" });
+      function add(parent, tag, value) {
+        const el = document.createElement(tag);
+        if (value) el.textContent = value;
+        parent.append(el);
+        return el;
+      }
+      add(
+        root,
+        "style",
+        `
+        :host { all:initial; }
+        dialog { color-scheme:light; color:#182539; background:#f6f8fb;
+          padding:0; border:0; border-radius:18px; width:min(940px,94vw);
+          max-height:90vh; box-shadow:0 24px 80px #07172d40;
+          font: 17px/1.45 system-ui,sans-serif; text-align:left; }
+        dialog[open] {display:flex;flex-direction:column}
+        dialog::backdrop {background:#071326a6}
+        header,footer {display:flex;align-items:center;gap:14px;padding:16px 22px}
+        header {background:#112739;color:white}
+        h1 {font-size:22px;margin:0;flex:1}
+        button {font:inherit;background:#294556;color:white;padding:6px 14px;
+          border:1px solid #7294a5;border-radius:9px;cursor:pointer}
+        button:focus-visible {outline:3px solid #80e5cb}
+        main {overflow:auto;overscroll-behavior:contain;padding:16px;
+          display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+        section {background:white;border:1px solid #dde5ed;padding:14px 18px;
+          border-radius:12px;overflow-wrap:anywhere}
+        h2 {margin:0 0 8px;color:#076955;font-size:16px}
+        p {margin:5px 0} strong {font-weight:650}
+        span {color:#465872;font-size:16px}
+        footer {border-top:1px solid #dde5ed;font-size:16px;flex-wrap:wrap}
+        @media(max-width:700px){main {grid-template-columns:1fr}}
+      `,
+      );
+      const dialog = add(root, "dialog");
+      dialog.setAttribute("aria-label", "Dexter voice commands");
+      const header = add(dialog, "header");
+      add(header, "h1", "Dexter voice commands");
+      const close = add(header, "button", "Close help  ×");
+      close.onclick = () => dialog.close();
+      const body = add(dialog, "main");
+      body.tabIndex = 0;
+      for (const [title, rows] of Object.entries(JSON.parse(text))) {
+        const card = add(body, "section");
+        add(card, "h2", title);
+        for (const [first, ...aliases] of rows) {
+          const line = add(card, "p");
+          add(line, "strong", first);
+          if (aliases.length)
+            add(line, "span", "  ·  " + aliases.join("  ·  "));
+        }
+      }
+      add(
+        dialog,
+        "footer",
+        "Say “scroll down” or “scroll up” to browse. Say “close help” to resume dictation.",
+      );
+      dialog.onclose = () => {
+        host.remove();
+        if (globalThis.dexterHelp?.dialog === dialog)
+          delete globalThis.dexterHelp;
+      };
+      document.body.append(host);
+      globalThis.dexterHelp = { dialog, body };
+      dialog.showModal();
+      return;
+    }
     const t3 =
       location.origin === "http://127.0.0.1:3773" &&
       document.title.includes("T3 Code");

@@ -161,3 +161,34 @@ test("busy thread refuses send and keeps the draft", () => {
   assert.equal(b.sent(), 0);
   assert.equal(b.editor.value, "Review my code");
 });
+
+test("help scrolls independently and protects a draft until closed", () => {
+  const b = browser();
+  b.run({ action: "draft", text: "Keep me" });
+  let scrolled = 0;
+  const dialog = {
+    open: true,
+    close() {
+      this.open = false;
+    },
+  };
+  b.context.dexterHelp = {
+    dialog,
+    body: {
+      clientHeight: 500,
+      scrollBy: ({ top }) => {
+        scrolled += top;
+      },
+    },
+  };
+  b.run({ action: "down" });
+  assert.equal(scrolled, 400);
+  b.run({ action: "draft", text: "Not part of the draft" });
+  b.run({ action: "send" });
+  assert.equal(b.sent(), 0);
+  assert.equal(b.editor.value, "Keep me");
+  b.run({ action: "closeHelp" });
+  assert.equal(dialog.open, false);
+  b.run({ action: "send" });
+  assert.equal(b.sent(), 1);
+});
