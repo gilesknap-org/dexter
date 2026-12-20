@@ -841,17 +841,15 @@ test("navigation cancels pending sends and protects the draft", async () => {
     await b.route({ action: "draft", text: "Keep me", token: "revision" });
     if (busy) await b.route({ action: "autoSend", token: "revision" });
     await b.route({ action: "inspect", request: "q" });
-    await assert.rejects(
-      b.route({ action: "selectThread", request: "q", id: "two" }),
-      /draft/,
-    );
-    await assert.rejects(b.route({ action: "newThread" }), /draft/);
+    await b.route({ action: "selectThread", request: "q", id: "two" });
+    assert.match(b.run({ action: "send" }).failure, /matching Dexter draft/);
+    await b.route({ action: "newThread" });
     b.setLabel("Send message");
     await b.tick();
     await b.route({ action: "autoSend", token: "revision" });
     assert.equal(b.sent(), 0);
     assert.equal(b.editor.value, "Keep me");
-    assert.deepEqual(b.clicks, []);
+    assert.deepEqual(b.clicks, ["two", "new"]);
   }
 });
 
@@ -918,13 +916,15 @@ test("delayed navigation cannot bypass focus or cancel a newer pending send", as
   b.context.document.hasFocus = () => true;
   await b.route({ action: "inspect", request: "old" });
   b.editor.value = "Typed manually";
-  await assert.rejects(b.route(reply), /draft/);
+  await b.route(reply);
+  assert.equal(b.editor.value, "Typed manually");
+  assert.deepEqual(b.clicks, ["two"]);
   b.editor.value = "";
   await b.route({ action: "inspect", request: "old" });
   await b.route({ action: "draft", text: "A fresh draft", token: "new" });
   await b.route(reply);
   assert.equal(b.badge(), "2s");
-  assert.deepEqual(b.clicks, []);
+  assert.deepEqual(b.clicks, ["two"]);
   assert.equal(b.sent(), 0);
   await b.route({ action: "hold" });
 });
@@ -953,4 +953,336 @@ test("T3 keeps wake and draft labels separate from project names", async () => {
     assert.equal(row.project, "Dexter");
     assert.equal(row.status, status);
   }
+});
+
+test("append to typed or edited text and track the combined draft", () => {
+  for (const prefix of ["Typed", "Typed  ", "Typed\n"]) {
+    const b = browser();
+    b.editor.value = prefix;
+    b.editor.setSelectionRange = (start, end) => {
+      assert.equal(start, prefix.length);
+      assert.equal(end, prefix.length);
+    };
+    b.run({ action: "draft", text: "more" });
+    assert.equal(
+      b.editor.value,
+      (prefix === "Typed" ? "Typed " : prefix) + "more",
+    );
+    b.run({ action: "send" });
+    assert.equal(b.sent(), 1);
+  }
+});
+
+function completionBrowser(accept) {
+  const b = busyBrowser();
+  b.setLabel("Send message");
+  const c = b.context;
+  Object.assign(c, { AbortController, setTimeout, clearTimeout });
+  b.editor.focus();
+  c.nativePort = {
+    postMessage(key) {
+      if (key === "send-clicked") return;
+      assert.equal(key, "\t");
+      b.editor.keydown({ key: "Tab", isTrusted: true, defaultPrevented: true });
+      accept(b);
+    },
+  };
+  vm.runInContext("port = nativePort", c);
+  c.chrome.scripting.executeScript = async ({ args, func }) => [
+    { documentId: "original", result: await func(...(args || [])) },
+  ];
+  return b;
+}
+
+test("accepted Tab supports manual and automatic send exactly once", async () => {
+  for (const token of [undefined, "completion"]) {
+    const b = completionBrowser(({ editor }) => {
+      setTimeout(() => {
+        editor.value = "Suggested prompt";
+      }, 35);
+    });
+    await b.route({ action: "tabKey", token });
+    assert.equal(await b.context.dexterTab.done, true);
+    if (token) assert.equal(b.badge(), "2s");
+    assert.equal(b.sent(), 0);
+    const send = { action: token ? "autoSend" : "send", token };
+    await b.route(send);
+    b.run(send);
+    assert.equal(b.sent(), 1);
+  }
+});
+
+test("unchanged Tab or lost focus cannot authorize existing text", async () => {
+  for (const accept of [
+    () => {},
+    ({ editor }) => {
+      editor.value = "Changed";
+      editor.blur();
+    },
+  ]) {
+    const b = completionBrowser(accept);
+    b.editor.value = "Unrelated";
+    await b.route({ action: "tabKey", token: "test" });
+    assert.notEqual(b.badge(), "2s");
+    await b.route({ action: "autoSend", token: "test" });
+    b.run({ action: "send" });
+    assert.equal(b.sent(), 0);
+  }
+});
+
+test("palette dictation preserves the draft and never schedules a send", async () => {
+  const b = busyBrowser();
+  b.setLabel("Submit message");
+  await b.route({ action: "draft", text: "Keep this" });
+  const doc = b.context.document;
+  const query = doc.querySelector;
+  doc.querySelector = (selector) =>
+    selector.startsWith("dialog") ? {} : query(selector);
+  const field = (doc.activeElement = {
+    type: "search",
+    matches: () => true,
+    closest: () => null,
+    checkVisibility: () => true,
+    value: "Open old",
+    selectionStart: 5,
+  });
+  doc.execCommand = (cmd, ui, value) => {
+    assert.equal(cmd, "insertText");
+    field.value = field.value.slice(0, field.selectionStart) + value;
+    return true;
+  };
+  await b.route({ action: "draft", text: "issues", token: "search" });
+  assert.equal(field.value, "Open issues");
+  assert.equal(b.badge(), "ON");
+  doc.querySelector = query;
+  for (const action of ["send", "discard", "autoSend"])
+    assert.match(b.run({ action }).failure, /composer/);
+  b.editor.focus();
+  await b.route({ action: "autoSend", token: "search" });
+  assert.equal(b.sent(), 0);
+  assert.equal(b.editor.value, "Keep this");
+  await b.route({ action: "send" });
+  assert.equal(b.sent(), 1);
+});
+
+test("unsupported fields cannot redirect dictation to chat", () => {
+  for (const override of [
+    { readOnly: true },
+    { checkVisibility: () => false },
+    { closest: () => ({}) },
+    { type: "password" },
+  ]) {
+    const b = browser();
+    b.context.document.activeElement = {
+      type: "text",
+      matches: () => true,
+      closest: () => null,
+      checkVisibility: () => true,
+      ...override,
+    };
+    assert.match(
+      b.run({ action: "draft", text: "Private" }).failure,
+      /writable/,
+    );
+    assert.equal(b.editor.value, "");
+  }
+});
+
+test("ordinary speech reaches focused web fields without a T3 composer", () => {
+  for (const props of [
+    { type: "text" },
+    { type: "search" },
+    { tagName: "TEXTAREA" },
+    { type: "email", selectionStart: null },
+    { type: "url" },
+    { type: "tel" },
+  ]) {
+    const b = browser();
+    const doc = b.context.document;
+    b.context.location.origin = "https://example.org";
+    doc.querySelector = () => null;
+    const field = {
+      matches: () => true,
+      closest: () => null,
+      checkVisibility: () => true,
+      value: "",
+      selectionStart: 0,
+      ...props,
+    };
+    doc.activeElement = { shadowRoot: { activeElement: field } };
+    doc.execCommand = (name, ui, text) => {
+      assert.equal(name, "insertText");
+      field.value = text;
+      return true;
+    };
+    assert.equal(
+      b.run({ action: "draft", text: "Open issues", token: "ignored" }),
+      undefined,
+    );
+    assert.equal(field.value, "Open issues");
+    assert.equal(b.context.dexterDraft, undefined);
+  }
+});
+
+test("dictation uses the rich editor's selection, including in a same-origin frame", () => {
+  const b = browser();
+  const range = {
+    cloneRange() {
+      return this;
+    },
+    collapse() {},
+    setStart() {},
+    toString: () => "Find",
+  };
+  const frame = {
+    activeElement: {
+      isContentEditable: true,
+      hasChildNodes: () => true,
+      checkVisibility: () => true,
+      closest: () => null,
+      contains: () => true,
+      getRootNode: () => frame,
+    },
+    getSelection: () => ({ rangeCount: 1, getRangeAt: () => range }),
+    execCommand(name, ui, text) {
+      this.inserted = text;
+      return true;
+    },
+  };
+  b.context.document.activeElement = {
+    tagName: "IFRAME",
+    contentDocument: frame,
+  };
+  b.run({ action: "draft", text: "issues" });
+  assert.equal(frame.inserted, " issues");
+  frame.activeElement.contains = () => false;
+  assert.match(b.run({ action: "draft", text: "lost" }).failure, /caret/);
+  b.context.document.activeElement.contentDocument = null;
+  assert.match(b.run({ action: "draft", text: "blocked" }).failure, /embedded/);
+  assert.equal(b.editor.value, "");
+});
+
+test("select that accepts T3 searches and focused issue rows only", () => {
+  const b = browser();
+  const c = b.context;
+  const select = () => b.run({ action: "acceptSelection" });
+  b.run({ action: "draft", text: "Keep this" });
+  assert.ok(select().failure);
+  c.KeyboardEvent = class {
+    constructor(type, props) {
+      Object.assign(this, props, { type });
+    }
+  };
+  const events = [];
+  const field = (c.document.activeElement = {
+    checkVisibility: () => true,
+    matches: (s) => s === "input",
+    closest: () => ({}),
+    dispatchEvent: (e) => events.push([e.type, e.key]),
+  });
+  select();
+  field.closest = () => null;
+  field.placeholder = "Search issues";
+  c.location.pathname = "/issues";
+  select();
+  assert.deepEqual(events, [
+    ["keydown", "Enter"],
+    ["keydown", "Enter"],
+  ]);
+  let clicks = 0;
+  const row = (c.document.activeElement = {
+    checkVisibility: () => true,
+    matches: (s) => s === 'button[type="button"]',
+    innerText: "#11\nWindow switching",
+    querySelectorAll() {
+      return [{ textContent: this.innerText.split("\n")[0] }];
+    },
+    click: () => clicks++,
+  });
+  select();
+  row.innerText = "Close issue";
+  assert.ok(select().failure);
+  row.innerText = "#10";
+  c.location.origin = "https://example.org";
+  assert.ok(select().failure);
+  assert.equal(clicks, 1);
+  assert.equal(b.sent(), 0);
+  assert.equal(b.editor.value, "Keep this");
+});
+
+test("Enter requests one native key without changing focus or using Send", () => {
+  const b = browser();
+  b.run({ action: "draft", text: "Pending" });
+  const target = (b.context.document.activeElement = {});
+  assert.equal(b.run({ action: "enterKey" }), "\r");
+  assert.equal(b.context.document.activeElement, target);
+  assert.equal(b.sent(), 0);
+  b.context.document.hasFocus = () => false;
+  assert.match(b.run({ action: "enterKey" }).failure, /Focus Chrome/);
+});
+
+test("adjacent navigation leaves text intact and releases draft ownership", () => {
+  for (const action of ["next", "previous"]) {
+    const b = browser();
+    b.run({ action: "draft", text: "Leave here" });
+    b.context.KeyboardEvent = class {};
+    b.editor.blur = () => {};
+    b.editor.dispatchEvent = () => {};
+    assert.equal(b.run({ action }), undefined);
+    assert.equal(b.editor.value, "Leave here");
+    assert.match(b.run({ action: "send" }).failure, /matching Dexter draft/);
+  }
+});
+
+test("Cancel clears only the unchanged Dexter draft and stops auto-send", async () => {
+  const b = busyBrowser();
+  b.setLabel("Send message");
+  await b.route({
+    action: "draft",
+    text: "Keep until cancelled",
+    token: "revision",
+  });
+  const doc = b.context.document;
+  let deleted = 0;
+  b.editor.select = () => {};
+  doc.execCommand = (cmd) => {
+    assert.equal(cmd, "delete");
+    deleted++;
+    b.editor.value = "";
+  };
+  await b.route({ action: "cancel" });
+  await b.route({ action: "autoSend", token: "revision" });
+  assert.equal(b.sent(), 0);
+  assert.equal(deleted, 1);
+  assert.equal(b.editor.value, "");
+  assert.equal(b.context.dexterDraft, null);
+  b.editor.value = "Manual edit";
+  await assert.rejects(b.route({ action: "cancel" }), /No matching/);
+  assert.equal(deleted, 1);
+});
+
+test("Cancel dismisses live link hints before touching the draft", () => {
+  const b = browser();
+  b.run({ action: "draft", text: "Keep me" });
+  b.context.document.activeElement = { matches: () => false, blur() {} };
+  assert.equal(b.run({ action: "hints" }), "f");
+  assert.equal(b.run({ action: "cancel" }), "!");
+  assert.equal(b.editor.value, "Keep me");
+  assert.equal(b.context.dexterDraft.text, "Keep me");
+});
+
+test("routing feedback interrupts sending without a sidebar inspection", async () => {
+  const b = sidebar();
+  let removed = 0;
+  const box = { style: {}, setAttribute() {}, remove() { removed++; } };
+  b.context.document.createElement = () => box;
+  b.context.document.body = { append(node) { assert.equal(node, box); } };
+  await b.route({ action: "draft", text: "Keep me", token: "old" });
+  await b.route({ action: "feedback", text: "Repeat the title" });
+  assert.equal(box.textContent, "Repeat the title");
+  await b.route({ action: "feedback", text: "Try again" });
+  assert.equal(removed, 1);
+  await b.route({ action: "autoSend", token: "old" });
+  assert.equal(b.sent(), 0);
+  assert.equal(b.editor.value, "Keep me");
 });

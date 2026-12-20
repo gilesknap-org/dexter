@@ -63,7 +63,7 @@ def test_short_navigation_only():
     }
     for forbidden in ("send", "discard", "click", "draft"):
         router.classify = lambda _, value=forbidden: value
-        text = "Please scroll down"
+        text = "Please scroll a bit further down"
         assert router.route(text) == {"action": "draft", "text": text}
 
 
@@ -250,3 +250,16 @@ def test_menu_controls_retain_dictation_fallback():
         }
     assert router.route("next thread") == {"action": "next"}
     assert router.route("previous tab") == {"action": "prevTab"}
+
+
+def test_cancel_is_standalone_and_shortcut_confirmation_takes_priority():
+    r = Router(awake=True, automatic=True)
+    for phrase in ("Cancel!", "Cancel, cancel"):
+        assert r.route(phrase) == {"action": "cancel"}
+    for phrase in ("Cancel draft", "Clear draft", "Cancel draft. Cancel draft."):
+        assert r.route(phrase) == {"action": "discard"}
+    assert r.route("Cancel send") == {"action": "hold"}
+    assert (r.route("Explain how to cancel") or {})["action"] == "draft"
+    prompt = r.route("Control W")
+    assert prompt
+    assert r.route("Cancel") == {"action": "dismiss", "request": prompt["request"]}

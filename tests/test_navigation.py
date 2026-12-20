@@ -256,3 +256,175 @@ def test_empty_history_and_recency():
     bridge = Bridge(0, lambda _: None)
     assert bridge.start(command("Most recent thread"))["recent"] == "yes"
     assert "recent" not in bridge.start(command("Switch to thread named Speech"))
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("Okay, could you please take me to the next T three thread, thanks?", "next"),
+        ("Dexter, switch to the previous tab please", "prevTab"),
+        ("Please scroll down", "down"),
+        ("Open the sidebar please", "showSidebar"),
+        ("Please switch to the next thred", "next"),
+        ("Previus tab", "prevTab"),
+        ("Show the sidebr", "showSidebar"),
+    ],
+)
+def test_conversational_navigation(phrase: str, expected: str):
+    def unexpected(_: str) -> str:
+        raise AssertionError("remote classification")
+
+    router = Router(awake=True, automatic=True, classify=unexpected)
+    assert router.route(phrase) == {"action": expected}
+
+
+def test_unmarked_title_and_local_suggestions():
+    nav = Navigator(port=8091)
+    row = replace(B, title="Dexter PR Manager")
+    exact = command("Switch to Thread Dexter PR Manager")
+    assert exact == {
+        "action": "inspect",
+        "intent": "find",
+        "target": "dexter pr manager",
+    }
+    assert nav.resolve(exact, [A, row]) == {"action": "selectThread", "id": "2"}
+    with patch("dexter.navigation.infer") as model:
+        typo = command("Could you jump to the thread Dexter PR Managr please?")
+        answer = nav.resolve(typo, [A, row])
+        model.assert_not_called()
+    assert answer["action"] == "notice"
+    assert "choose thread" in answer["text"] and row.title in answer["text"]
+    assert nav.resolve(command("choose thread one"), [A, row])["id"] == row.id
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Please switch to thread",
+        "Please switch to thred Dexter PR Manager",
+        "Show me the thread named",
+        "Switch to the thread called",
+        "Please switch to a different tab",
+        "Please choose thread seven",
+        "Switch to the next thread or previous thread",
+        "Switch to thread named " + "long " * 40,
+    ],
+)
+def test_attempts_never_become_prompts(phrase: str):
+    router = Router(awake=True, automatic=True)
+    reply = router.route(phrase)
+    assert reply and reply["action"] == "feedback" and "token" not in reply
+    assert "Dictate literally" in reply["text"]
+
+
+def test_similar_actions_need_a_margin():
+    from dexter.navigation import SAFE, rank
+
+    assert len({name for _, name in rank("show the sidebr")}) == len(SAFE)
+    with patch.dict(SAFE, {"hideSidebar": ("show the sideba",)}):
+        assert command("show the sidebr")["action"] == "feedback"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Please send it",
+        "Discard drafft",
+        "Please press enter",
+        "Please control W",
+        "Please open palette settings",
+        "Please enable auto send",
+        "Please select that",
+        "Show lines",
+        "Previous tag",
+        "Switch to the previous tag",
+        "Show me the code for the next tab",
+        "Implement switch to thread Dexter PR Manager",
+        "Please switch to thread local storage for caching",
+    ],
+)
+def test_conversation_does_not_expand_sensitive_controls(phrase: str):
+    assert command(phrase) == {"action": "draft", "text": phrase}
+
+
+def test_switch_thread_to_transcribed_as_two():
+    for phrase in (
+        "Switch thread to Dexter PR Manager",
+        "Switch thread Two. Dexter PR Manager.",
+    ):
+        assert command(phrase) == command("Switch to thread Dexter PR Manager")
+    assert command("Switch thread two")["action"] == "feedback"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Another thread is holding the lock, can you check why?",
+        "Move the tabs into a separate component.",
+        "Different tabs show stale data after reload.",
+        "Previous threads should be archived automatically.",
+        "Latest tab in the list is not highlighted.",
+        "Choose the threads with failing tests and summarise them.",
+        "Switch tabs to spaces in the Makefile.",
+        "Switch the threads so the UI is not blocked.",
+        "Move to a background thread.",
+        "Go to a separate thread.",
+    ],
+)
+def test_navigation_prefix_does_not_consume_prose(phrase: str):
+    assert command(phrase) == {"action": "draft", "text": phrase}
+
+
+def test_possible_tag_or_tab_is_held_verbatim():
+    router = Router(awake=True, automatic=True)
+    phrase = "Go to previous tag."
+    assert router.route(phrase) == {"action": "draft", "text": phrase}
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Go to the thread handling code and add logging.",
+        "Go to thread creation in main.py and refactor it.",
+        "Switch to thread-based concurrency in the scanner.",
+        "Move to thread per request model in the server.",
+        "Switch to thread local variables in the parser.",
+        "Go to the thread's run method and add a lock.",
+        "Open thread dump file.",
+        "Switch to tabs instead of spaces.",
+        "Move to tabs for indentation.",
+        "Switch to threads instead of processes for the downloader.",
+        "Move to threads for the worker pool.",
+        "Open the threads view and check the counts.",
+        "Open tab handling code and add logging.",
+        "Please switch to the Release thread",
+        "Move to the GPU thread.",
+        "Switch to the IO thread.",
+        "Go to the event loop thread.",
+        "Switch to a dedicated thread.",
+        "Move to Python thread.",
+    ],
+)
+def test_ambiguous_movement_preserves_text_without_sending(phrase: str):
+    def unexpected(_: str) -> str:
+        raise AssertionError("remote classification")
+
+    router = Router(awake=True, automatic=True, classify=unexpected)
+    assert router.route(phrase) == {"action": "draft", "text": phrase}
+
+
+def test_explicit_title_bypasses_prose_guard():
+    title = "thread dump and logging in the scanner"
+    assert command("Switch to thread named " + title)["target"] == title
+    assert command("Go to the T3 thread " + title)["target"] == title
+
+
+@pytest.mark.parametrize(
+    "phrase", ["Last thread", "Go to the last thread", "Switch to the last T3 thread"]
+)
+def test_last_thread_requires_disambiguation(phrase: str):
+    result = command(phrase)
+    assert result["action"] == "feedback"
+    assert "Go back" in result["text"] and "Latest thread" in result["text"]
+    assert command("Go back") == {"action": "inspect", "intent": "back"}
+    assert command("Latest thread") == {"action": "inspect", "intent": "recent"}
