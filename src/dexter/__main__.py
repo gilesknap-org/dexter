@@ -6,16 +6,18 @@ import os
 import signal
 import struct
 import sys
+import threading
 import time
 from argparse import ArgumentParser
 from collections.abc import Sequence
 from importlib import import_module
 from pathlib import Path
 from threading import Event, Thread
-from typing import Any
+from typing import Any, cast
 
 from . import __version__
 from .keys import KEY_NAMES, Shortcuts, press_chord
+from .navigation import Bridge
 from .router import Router
 
 CONFIG = Path.home() / ".config/dexter"
@@ -41,7 +43,9 @@ def install() -> None:
     print(f"Load unpacked {extension} in chrome://extensions (ID {ident})")
 
 
-def keyboard(busy: Event, shortcuts: Shortcuts | None = None) -> None:
+def keyboard(
+    busy: Event, shortcuts: Shortcuts | None = None, bridge: Bridge | None = None
+) -> None:
     """Accept short Vimium hints and explicit control keys from the extension."""
     import re
 
@@ -58,9 +62,14 @@ def keyboard(busy: Event, shortcuts: Shortcuts | None = None) -> None:
         ) as device:
             while header := sys.stdin.buffer.read(4):
                 size = struct.unpack("=I", header)[0]
-                if size > 128:
+                if size > 262144:
                     return
                 hint = json.loads(sys.stdin.buffer.read(size))
+                if isinstance(hint, dict) and bridge:
+                    bridge.receive(cast(dict[str, Any], hint))
+                    continue
+                if size > 128:
+                    continue
                 if isinstance(hint, str) and hint in (
                     "send-clicked",
                     "draft-mismatch",
@@ -97,14 +106,18 @@ def status(event: str) -> None:
         pass
 
 
+_output = threading.Lock()
+
+
 def emit(message: dict[str, str]) -> None:
     event = message["action"]
     if event == "draft" and message.get("token"):
         event = "waiting-for-silence"
     status(event)
     data = json.dumps(message).encode()
-    sys.stdout.buffer.write(struct.pack("=I", len(data)) + data)
-    sys.stdout.buffer.flush()
+    with _output:
+        sys.stdout.buffer.write(struct.pack("=I", len(data)) + data)
+        sys.stdout.buffer.flush()
 
 
 def main(args: Sequence[str] | None = None) -> None:
@@ -126,16 +139,21 @@ def main(args: Sequence[str] | None = None) -> None:
         return
     config = CONFIG / "phrases.json"
     router = Router(**json.loads(config.read_text())) if config.exists() else Router()
-    if (CONFIG / "use-claude").is_file():
+    model = CONFIG / "llama-port"
+    if not model.exists() and (CONFIG / "use-claude").is_file():
         from .claude import classifier
 
         router.classify = classifier()
     preference = CONFIG / "automatic-sending"
     busy = Event()
+    port = model.read_text().strip() if model.exists() else ""
+    bridge = Bridge(int(port) if port.isdecimal() and len(port) <= 5 else 0, emit)
     if native:
         router.automatic = preference.exists()
         router.shortcuts.chime = (CONFIG / "shortcut-chime").is_file()
-        Thread(target=keyboard, args=(busy, router.shortcuts), daemon=True).start()
+        Thread(
+            target=keyboard, args=(busy, router.shortcuts, bridge), daemon=True
+        ).start()
         status("starting")
     gate = None
     if options.mode == "simulate":
@@ -156,6 +174,8 @@ def main(args: Sequence[str] | None = None) -> None:
             if native and not action:
                 status("sleeping")
             if action and native:
+                if action["action"] == "inspect":
+                    action = bridge.start(action)
                 if action["action"] == "autoOn":
                     preference.touch()
                 elif action["action"] == "autoOff":

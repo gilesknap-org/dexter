@@ -6,6 +6,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from . import navigation
 from .claude import ACTIONS, candidate
 from .keys import Shortcuts, parse_chord
 
@@ -166,6 +167,16 @@ class Router:
         groups = {"Listening": [wake, [self.sleep]]}
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
+        groups["T3 prompts"].append(["Dictate literally … (manual send)"])
+        groups["T3 navigation"].extend(
+            [list(v[:1]) for v in navigation.COMMANDS.values()]
+        )
+        groups["T3 navigation"].append(
+            ["Switch to thread named …", "Take me to the thread about …"]
+        )
+        groups["T3 navigation"].append(
+            ["Choose thread one", "Choose thread two (up to five)"]
+        )
         groups["Chrome and Vimium"].append(["click Delta Foxtrot (DF)"])
         groups["Composer suggestions"] = [
             ["At file router dot pie", "Skill PR cycle", "Slash plan"],
@@ -211,6 +222,12 @@ class Router:
         key = normalize(text)
         if response := self.shortcuts.speech(key):
             return response
+        if self.awake and (
+            literal := re.match(
+                r"^\s*dictate\s+literally\b[,:.?!]?\s+(.+)", text, re.I | re.S
+            )
+        ):
+            return {"action": "draft", "text": literal[1].strip()}
         if key == normalize(self.sleep):
             self.awake = False
             return {"action": "sleep"}
@@ -251,7 +268,14 @@ class Router:
             ):
                 return {"action": "click", "text": hint}
             return {"action": "unknown"}
-        if self.classify and len(text) <= 160 and candidate(key):
+        if local := navigation.request(key):
+            return local
+        if (
+            self.classify
+            and len(text) <= 160
+            and not re.search(r"\bthreads?\b", key)
+            and candidate(key)
+        ):
             action = self.classify(text)
             if action in ACTIONS:
                 return {"action": action}

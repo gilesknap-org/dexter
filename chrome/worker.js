@@ -9,6 +9,10 @@ function execute({
   label: promptLabel,
   shortcut,
   chime,
+  id,
+  choices,
+  choice,
+  recent,
 }) {
   try {
     globalThis.dexterTab?.cancel();
@@ -20,6 +24,11 @@ function execute({
       return valid && document.hasFocus() && location.href === active.url;
     }
     if (!document.hasFocus()) throw Error("Focus Chrome first");
+    const notice = globalThis.dexterNotice;
+    globalThis.dexterNotice = null;
+    notice?.box.remove();
+    if (choice && (notice?.request !== choice || notice.url !== location.href))
+      throw Error("Repeat thread request");
     const help = globalThis.dexterHelp;
     if (action === "closeHelp") {
       help?.dialog.close();
@@ -401,6 +410,146 @@ function execute({
         throw Error("Text field active");
       return action === "cancel" ? "!" : text;
     }
+    if (!t3 || document.querySelector("dialog[open], [aria-modal=true]"))
+      throw Error("Open local T3 first");
+    if (action === "notice") {
+      const prior = globalThis.dexterSnapshot;
+      if (!prior || prior.request !== request || prior.url !== location.href)
+        throw Error("Thread changed");
+      globalThis.dexterSnapshot = null;
+      const box = document.createElement("div");
+      box.setAttribute("role", "status");
+      box.style.cssText =
+        "position:fixed;bottom:15%;left:15%;right:15%;z-index:2147483647;background:#132338;color:white;padding:16px;border-radius:12px;font:16px/1.5 system-ui;pointer-events:none;overflow-wrap:anywhere";
+      box.textContent = text.slice(0, 1200);
+      document.body.append(box);
+      globalThis.dexterNotice = {
+        box,
+        request: choices === "yes" ? request : null,
+        url: location.href,
+      };
+      setTimeout(() => box.remove(), 30000);
+      return;
+    }
+    const enabled = (node) =>
+      node.checkVisibility() &&
+      !node.disabled &&
+      node.getAttribute("aria-disabled") !== "true" &&
+      !node.closest("[inert],[hidden],[aria-hidden=true]");
+    function control(selector) {
+      const nodes = [...document.querySelectorAll(selector)].filter(enabled);
+      if (nodes.length !== 1)
+        throw Error("T3 control unavailable or ambiguous");
+      return nodes[0];
+    }
+    const panel = /^(show|hide|toggle)(Sidebar|Details)$/.exec(action);
+    if (panel) {
+      const button = control(
+        panel[2] === "Sidebar"
+          ? 'button[data-slot="sidebar-trigger"]'
+          : 'button[aria-label="Toggle thread details panel"]',
+      );
+      const pressed = button.getAttribute("aria-pressed");
+      if (!["true", "false"].includes(pressed))
+        throw Error("Unknown panel state");
+      if (
+        panel[1] === "toggle" ||
+        (panel[1] === "show") !== (pressed === "true")
+      )
+        button.click();
+      return;
+    }
+    if (action === "inspect" || action === "selectThread") {
+      const nodes = [
+        ...document.querySelectorAll(
+          '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]',
+        ),
+      ].filter(enabled);
+      if (!nodes.length || nodes.length > 100)
+        throw Error("Show up to 100 sidebar threads");
+      const rows = nodes.map((node) => {
+        const label = node.getAttribute("aria-label");
+        const title = node.querySelector("span.text-start.text-sm")?.firstChild
+          ?.textContent;
+        if (!title || !(label === title || label.startsWith(title + ", ")))
+          throw Error("Unknown T3 sidebar layout");
+        const parts = label.slice(title.length + 2).split(", ");
+        const status = [
+          "Working",
+          "Goal",
+          "Setting up",
+          "Approval",
+          "Needs you",
+          "Limited",
+          "Request",
+          "Input",
+          "Waiting",
+          "Pending",
+          "Done",
+          "Failed",
+          "Ready",
+          "Stopped",
+          "Woke",
+          "Unsent draft",
+        ].includes(parts[0])
+          ? parts.shift()
+          : "";
+        return {
+          id: node.dataset.sidebarRow,
+          title,
+          project: parts.join(", "),
+          status,
+          age:
+            node.querySelector("span.tabular-nums")?.textContent.trim() || "",
+          current: node.getAttribute("aria-current") === "page",
+        };
+      });
+      // Only relative activity selection depends on the changing age labels.
+      const prior = globalThis.dexterSnapshot;
+      const includeAge =
+        action === "inspect" ? recent === "yes" : prior?.includeAge;
+      const snapshot = JSON.stringify([
+        location.href,
+        globalThis.navigation?.currentEntry?.key,
+        includeAge ? rows : rows.map(({ age, ...identity }) => identity),
+      ]);
+      if (action === "inspect") {
+        if (JSON.stringify(rows).length > 32000)
+          throw Error("Sidebar too large");
+        globalThis.dexterSnapshot = {
+          snapshot,
+          request,
+          includeAge,
+          url: location.href,
+        };
+        return { rows };
+      }
+      globalThis.dexterSnapshot = null;
+      if (!request || prior?.request !== request || prior.snapshot !== snapshot)
+        throw Error("Sidebar changed. Repeat command.");
+      const matches = nodes.filter((node) => node.dataset.sidebarRow === id);
+      if (matches.length !== 1) throw Error("Thread unavailable");
+      guardNavigation();
+      matches[0].click();
+      return;
+    }
+    function guardNavigation() {
+      if (
+        (editor && read()) ||
+        form?.querySelector("input[type=file]")?.files?.length ||
+        editor?.querySelector("img,[contenteditable=false]")
+      )
+        throw Error("Resolve existing draft before switching threads");
+      globalThis.dexterDraft = null;
+    }
+    if (action === "newThread") {
+      const button = control(
+        '[data-app-sidebar] button[aria-label="New thread"]',
+      );
+      guardNavigation();
+      button.click();
+      return;
+    }
     if (
       !t3 ||
       !editor ||
@@ -409,6 +558,7 @@ function execute({
     )
       throw Error("Open a local T3 composer");
     if (["next", "previous", "diff"].includes(action)) {
+      if (action !== "diff") guardNavigation();
       editor.blur();
       if (action === "diff") press("d", "KeyD", { ctrlKey: true });
       else if (action === "next")
@@ -513,6 +663,7 @@ function execute({
 let port;
 let pending;
 let waiting;
+let inspection;
 let generation = 0;
 
 // A single timer in the native-connected worker. No independent page timer
@@ -627,6 +778,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 function interrupt() {
   if (promptJob) finish(promptJob);
   generation++;
+  inspection = undefined;
   if (waiting) clearTimeout(waiting.timer);
   if (pending || waiting) {
     status(automatic ? "AUT" : "ON", "Automatic send cancelled");
@@ -638,7 +790,10 @@ function interrupt() {
 chrome.tabs.onActivated.addListener(interrupt);
 chrome.tabs.onUpdated.addListener((tab, changes) => {
   if (
-    (waiting?.tab === tab || pending?.tab === tab || promptJob?.tab === tab) &&
+    (inspection?.tab === tab ||
+      waiting?.tab === tab ||
+      pending?.tab === tab ||
+      promptJob?.tab === tab) &&
     (changes.url || changes.status === "loading")
   )
     interrupt();
@@ -661,6 +816,15 @@ async function route(message) {
   }
   if (action === "autoSend" && (!pending || pending.token !== message.token))
     return;
+  const reply = action === "notice" || action === "selectThread";
+  const source = inspection;
+  if (
+    reply &&
+    (!source ||
+      source.request !== message.request ||
+      Date.now() > source.deadline)
+  )
+    return;
   const scheduled = pending;
   if (action === "autoSend") pending = undefined;
   else interrupt();
@@ -677,19 +841,21 @@ async function route(message) {
       : "Listening with manual sending",
   );
   if (action === "wake") return;
-  if (action !== "prompt") return dispatch(message, scheduled);
+  if (action !== "prompt")
+    return dispatch(message, scheduled, { source: reply ? source : undefined });
   const job = { request: message.request };
   promptJob = job;
   job.timer = setTimeout(() => finish(job), 10000);
   try {
-    await dispatch(message, scheduled, job);
+    await dispatch(message, scheduled, { job });
   } finally {
     if (!job.shown) finish(job);
   }
 }
 
-async function dispatch(message, scheduled, job) {
+async function dispatch(message, scheduled, { job, source }) {
   const { action } = message;
+  if (action === "notice") status("T3", "See the answer in T3");
   const current = generation;
   const win = await chrome.windows.getLastFocused();
   if (!win.focused) throw Error("Focus Chrome first");
@@ -697,6 +863,7 @@ async function dispatch(message, scheduled, job) {
   if (current !== generation) return;
   const index = tabs.findIndex((tab) => tab.active);
   if (index < 0) throw Error("No active tab");
+  if (source && tabs[index].id !== source.tab) return;
   if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return;
   if (action === "nextTab" || action === "prevTab") {
     const delta = action === "nextTab" ? 1 : -1;
@@ -724,7 +891,10 @@ async function dispatch(message, scheduled, job) {
     Object.assign(job, { tab: tabs[index].id, window: win.id, url });
   }
   const [result] = await chrome.scripting.executeScript({
-    target: { tabId: tabs[index].id },
+    target: {
+      tabId: tabs[index].id,
+      ...(source ? { documentIds: [source.documentId] } : {}),
+    },
     func: execute,
     args: [message],
   });
@@ -751,6 +921,20 @@ async function dispatch(message, scheduled, job) {
   if (typeof result.result === "string") port.postMessage(result.result);
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
+  if (action === "inspect" && result.result?.rows && result.documentId) {
+    inspection = {
+      request: message.request,
+      tab: tabs[index].id,
+      documentId: result.documentId,
+      deadline: Date.now() + 6000,
+    };
+    port.postMessage({
+      request: message.request,
+      document: result.documentId,
+      rows: result.result.rows,
+    });
+    return;
+  }
   if (action === "send" || action === "autoSend") {
     if (result.result?.busy && result.documentId) {
       scheduleRetry({
