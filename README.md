@@ -76,3 +76,19 @@ and arbitrary shell execution are out of scope.
 ## License
 
 [MIT](LICENSE)
+
+## Optional Claude routing
+
+Set CLAUDE_API_KEY or ANTHROPIC_API_KEY in your environment or ~/.env.
+Protect the file with mode 600. To opt in, run
+`mkdir -p ~/.config/dexter && touch ~/.config/dexter/use-claude` and restart
+Dexter. Remove that marker and restart to disable. This applies to simulate
+and listen as well as Chrome.
+
+Exact commands and ordinary dictation stay local. Short phrases that resemble
+navigation requests (up to 14 words and 160 characters) may be sent as text
+to Claude Haiku 5.5, including dictation that matches that pattern. Standard
+API charges apply. No audio, screenshots, page content or history are included.
+The model can select adjacent tabs or threads, scroll, or request link hints.
+Unrecognised replies and API errors fall back to the original draft text.
+Review the draft before saying “send it”.

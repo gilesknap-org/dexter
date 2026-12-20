@@ -93,6 +93,10 @@ def main(args: Sequence[str] | None = None) -> None:
         return
     config = CONFIG / "phrases.json"
     router = Router(**json.loads(config.read_text())) if config.exists() else Router()
+    if (CONFIG / "use-claude").is_file():
+        from .claude import classifier
+
+        router.classify = classifier()
     if native:
         Thread(target=keyboard, daemon=True).start()
         emit({"action": "sleep"})

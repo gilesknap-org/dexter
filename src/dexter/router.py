@@ -1,7 +1,10 @@
 """Route complete utterances without giving speech arbitrary keyboard access."""
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+
+from .claude import ACTIONS, candidate
 
 WORDS: dict[str, str] = dict(
     zip(
@@ -41,6 +44,7 @@ class Router:
     wake: str = "Hey Dexter"
     sleep: str = "Dexter, go to sleep"
     awake: bool = False
+    classify: Callable[[str], str] | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -70,4 +74,8 @@ class Router:
             ):
                 return {"action": "click", "text": hint}
             return {"action": "unknown"}
+        if self.classify and len(text) <= 160 and candidate(key):
+            action = self.classify(text)
+            if action in ACTIONS:
+                return {"action": action}
         return {"action": "draft", "text": text.strip()}

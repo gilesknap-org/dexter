@@ -33,3 +33,35 @@ def test_custom():
     assert router.route("Hey Dexter") is None
     assert router.route("Hey Juno")
     assert router.route("Goodbye") == {"action": "sleep"}
+
+
+def test_local_paths_never_call_claude():
+    def unexpected(text: str) -> str:
+        raise AssertionError(text)
+
+    router = Router(classify=unexpected)
+    assert router.route("Could you scroll down") is None
+    for phrase in (
+        "Hey Dexter",
+        "Scroll down",
+        "Send it",
+        "Click Delta Foxtrot",
+        "Please review the thread",
+        "Dexter go to sleep",
+    ):
+        assert router.route(phrase)
+
+
+def test_short_navigation_only():
+    router = Router(awake=True, classify=lambda _: "previous")
+    assert router.route("Could you switch to the previous thread?") == {
+        "action": "previous"
+    }
+    assert router.route("Ask Claude to switch tabs") == {
+        "action": "draft",
+        "text": "Ask Claude to switch tabs",
+    }
+    for forbidden in ("send", "discard", "click", "draft"):
+        router.classify = lambda _, value=forbidden: value
+        text = "Please scroll down"
+        assert router.route(text) == {"action": "draft", "text": text}
