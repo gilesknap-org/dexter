@@ -1,0 +1,30 @@
+natural
+back Let's head back to my previous conversation
+voice Can we move to the Dexter voice control conversation?
+window Please jump to window navigation for me
+showSidebar Could you display my list of threads?
+hideSidebar I'd like to tuck the sidebar away
+showDetails Bring back my thread details please
+hideDetails Put this conversation's details out of sight
+input Are any of my agents expecting input from me?
+working Tell me which chats are running right now
+current Is the current conversation doing anything?
+closeHelp Can you put the phrase panel away?
+help What can I ask Dexter to do?
+dictation
+draft The first time I opened the details pane it was blank
+draft Discuss the pros and cons of hiding the list of threads
+draft We might need another way to view the active chats
+draft Create a preference to show the sidebar on launch
+draft I asked for help but it showed the wrong window
+draft Please add an integration test for switching back
+draft What happens when a background thread finishes?
+draft Let me know how to debug the voice control conversation
+draft Is there a race condition in the agent status calculation?
+draft Fix the bug where an input request appears twice
+draft The label should read show the details
+draft Make sure the list is sorted by the most recent reply
+draft Could we use a different icon for the sidebar?
+draft Don't change how the thread list works yet
+draft Document the keyboard shortcut for opening help
+draft Describe what you changed in the last patch

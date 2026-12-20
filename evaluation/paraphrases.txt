@@ -1,0 +1,34 @@
+natural
+back Could we get back to the chat we were in earlier?
+showSidebar Please bring my sidebar back
+hideSidebar Could you hide the list of threads for now?
+showDetails Restore the details pane please
+hideDetails Get rid of the details panel on the right
+working What jobs are currently running in T3?
+input Is anyone waiting for my input?
+current Tell me the status of this chat
+window Switch me to the conversation about window navigation
+voice Open the thread about Dexter voice control
+help Can I see the voice command list?
+closeHelp Hide that list of phrases again
+dictation
+draft Is there any explanation for the missing sidebar?
+draft Could you tell me why the thread picker lost focus?
+draft Show the details if the request fails again
+draft I want to see the chat list whenever a job finishes
+draft Go back to the old algorithm for merging branches
+draft Please review the change to the cache eviction policy
+draft Write a regression test for a missing access token
+draft Add pagination to the list of open tickets
+draft Refactor the worker so it releases the lock on failure
+draft Make the parser tolerate blank lines in the config file
+draft The API now returns an empty array for missing values
+draft Can you explain the difference between those two commits?
+draft I think the timeout should be closer to ten seconds
+draft Look at the build failure and suggest a fix
+draft Please remove the unused import and run the linter
+draft Check whether the migration runs inside a transaction
+draft How do we avoid duplicating the retry logic?
+draft We should include the exception in the error report
+draft Run the unit tests for the storage package
+draft Compare this branch with the previous release

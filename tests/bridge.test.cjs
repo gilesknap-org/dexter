@@ -747,6 +747,7 @@ function sidebar(b = busyBrowser(), status = "Input") {
   const messages = [],
     clicks = [];
   const c = b.context;
+  c.AbortController = AbortController;
   c.port = { postMessage: (m) => messages.push(m) };
   vm.runInContext("port=globalThis.port", c);
   b.editor.querySelector = () => null;
@@ -955,79 +956,337 @@ test("T3 keeps wake and draft labels separate from project names", async () => {
   }
 });
 
-test("append to typed or edited text and track the combined draft", () => {
-  for (const prefix of ["Typed", "Typed  ", "Typed\n"]) {
-    const b = browser();
-    b.editor.value = prefix;
-    b.editor.setSelectionRange = (start, end) => {
-      assert.equal(start, prefix.length);
-      assert.equal(end, prefix.length);
-    };
-    b.run({ action: "draft", text: "more" });
-    assert.equal(
-      b.editor.value,
-      (prefix === "Typed" ? "Typed " : prefix) + "more",
-    );
-    b.run({ action: "send" });
-    assert.equal(b.sent(), 1);
-  }
+test("hybrid context excludes composer contents and checks changes locally", async () => {
+  const b = sidebar();
+  const job = { request: "q", routing: "yes" };
+  b.editor.value = "private content";
+  await b.route({ ...job, action: "inspect" });
+  assert.equal(b.messages[0].context.draft, true);
+  assert.equal(JSON.stringify(b.messages).includes("private content"), false);
+  b.editor.value = "replacement";
+  await assert.rejects(
+    b.route({ ...job, action: "showSidebar" }),
+    /Draft changed/,
+  );
+  assert.deepEqual(b.clicks, []);
+  await b.route({ ...job, action: "inspect" });
+  b.rows[1].title = "renamed";
+  await assert.rejects(
+    b.route({ ...job, action: "showSidebar" }),
+    /Sidebar changed/,
+  );
+  assert.deepEqual(b.clicks, []);
 });
 
-function completionBrowser(accept) {
-  const b = busyBrowser();
-  b.setLabel("Send message");
-  const c = b.context;
-  Object.assign(c, { AbortController, setTimeout, clearTimeout });
-  b.editor.focus();
-  c.nativePort = {
-    postMessage(key) {
-      if (key === "send-clicked") return;
-      assert.equal(key, "\t");
-      b.editor.keydown({ key: "Tab", isTrusted: true, defaultPrevented: true });
-      accept(b);
-    },
-  };
-  vm.runInContext("port = nativePort", c);
-  c.chrome.scripting.executeScript = async ({ args, func }) => [
-    { documentId: "original", result: await func(...(args || [])) },
-  ];
-  return b;
-}
-
-test("accepted Tab supports manual and automatic send exactly once", async () => {
-  for (const token of [undefined, "completion"]) {
-    const b = completionBrowser(({ editor }) => {
-      setTimeout(() => {
-        editor.value = "Suggested prompt";
-      }, 35);
-    });
-    await b.route({ action: "tabKey", token });
-    assert.equal(await b.context.dexterTab.done, true);
-    if (token) assert.equal(b.badge(), "2s");
-    assert.equal(b.sent(), 0);
-    const send = { action: token ? "autoSend" : "send", token };
-    await b.route(send);
-    b.run(send);
-    assert.equal(b.sent(), 1);
-  }
+test("hybrid drafts require a fresh request, even with a hidden sidebar", async () => {
+  const b = sidebar();
+  b.rows.length = 0;
+  const job = { request: "q", routing: "yes" };
+  const draft = { ...job, action: "draft", text: "Hello" };
+  await b.route({ ...job, action: "inspect" });
+  await b.route({ action: "speech" });
+  await b.route(draft);
+  assert.equal(b.editor.value, "");
+  await b.route({ ...job, action: "inspect" });
+  await b.route(draft);
+  await b.route(draft);
+  assert.equal(b.editor.value, "Hello");
 });
 
-test("unchanged Tab or lost focus cannot authorize existing text", async () => {
-  for (const accept of [
-    () => {},
-    ({ editor }) => {
-      editor.value = "Changed";
-      editor.blur();
-    },
+test("hybrid panel replies recheck state and app identity", async () => {
+  const b = sidebar();
+  const job = { request: "q", routing: "yes" };
+  await b.route({ ...job, action: "inspect" });
+  b.context.document.querySelectorAll(
+    'button[data-slot="sidebar-trigger"]',
+  )[0].pressed = "true";
+  await assert.rejects(
+    b.route({ ...job, action: "hideSidebar" }),
+    /Sidebar changed/,
+  );
+  b.context.location.origin = "https://example.org";
+  await assert.rejects(b.route({ ...job, action: "inspect" }), /local T3/);
+  assert.deepEqual(b.clicks, []);
+});
+
+test("status changes only invalidate activity-dependent hybrid replies", async () => {
+  for (const action of [
+    "draft",
+    "showSidebar",
+    "selectThread",
+    "notice",
+    "closeHelp",
   ]) {
-    const b = completionBrowser(accept);
-    b.editor.value = "Unrelated";
-    await b.route({ action: "tabKey", token: "test" });
-    assert.notEqual(b.badge(), "2s");
-    await b.route({ action: "autoSend", token: "test" });
-    b.run({ action: "send" });
+    const b = sidebar();
+    const job = { routing: "yes", request: "q" };
+    await b.route({ ...job, action: "inspect" });
+    const row = b.rows[1],
+      original = row.getAttribute;
+    row.getAttribute = function (attr) {
+      const value = original.call(this, attr);
+      return attr === "aria-label" ? value.replace("Input", "Working") : value;
+    };
+    const reply = b.route({ ...job, action, id: "two", text: "Original" });
+    if (action === "selectThread" || action === "notice")
+      await assert.rejects(reply, /Sidebar changed/);
+    else await reply;
+    if (action === "draft") assert.equal(b.editor.value, "Original");
+    if (action === "showSidebar") assert.deepEqual(b.clicks, ["sidebar"]);
+  }
+});
+
+test("failed routing holds the whole draft even after more dictation", async () => {
+  const b = sidebar();
+  const job = { routing: "yes", request: "q" };
+  await b.route({ ...job, action: "inspect" });
+  await b.route({
+    ...job,
+    action: "draft",
+    text: "Switch back",
+    fallback: "Offline",
+  });
+  assert.equal(b.badge(), "MAN");
+  await b.route({ action: "draft", text: "Next sentence", token: "new" });
+  await b.route({ action: "autoSend", token: "new" });
+  assert.equal(b.editor.value, "Switch back Next sentence");
+  assert.equal(b.sent(), 0);
+});
+
+test("cancellation and stale context suppress fallback drafts", async () => {
+  for (const change of ["speech", "hold", "url", "focus", "app", "editor"]) {
+    const b = sidebar();
+    const job = { routing: "yes", request: "q" };
+    await b.route({ ...job, action: "inspect" });
+    if (change === "url") b.context.location.href = "/thread/2";
+    else if (change === "focus") b.context.document.hasFocus = () => false;
+    else if (change === "app")
+      b.context.location.origin = "https://example.org";
+    else if (change === "editor") b.editor.value = "Edited";
+    else await b.route({ action: change });
+    const reply = b.route({
+      ...job,
+      action: "draft",
+      text: "Switch back",
+      fallback: "Offline",
+    });
+    if (["speech", "hold"].includes(change)) await reply;
+    else await assert.rejects(reply);
+    assert.equal(b.editor.value, change === "editor" ? "Edited" : "");
     assert.equal(b.sent(), 0);
   }
+});
+
+test("continued speech supersedes model results and holds later text", async () => {
+  const b = sidebar();
+  b.setLabel("Send message");
+  const job = { request: "q", routing: "yes" };
+  await b.route({ ...job, action: "inspect" });
+  await b.route({ action: "continuing", request: "q" });
+  await b.route({ ...job, action: "showSidebar" });
+  b.rows.reverse();
+  b.rows[0].title = "Renamed";
+  await b.route({
+    ...job,
+    action: "draft",
+    joined: "yes",
+    text: "First sentence. Second sentence.",
+  });
+  await b.route({ ...job, action: "hideDetails" });
+  await b.route({ action: "draft", text: "Third.", token: "next" });
+  await b.route({ action: "autoSend", token: "next" });
+  assert.equal(b.editor.value, "First sentence. Second sentence. Third.");
+  assert.equal(b.sent(), 0);
+  assert.deepEqual(b.clicks, []);
+  await b.route({ action: "send" });
+  assert.equal(b.sent(), 1);
+});
+
+test("lost context blocks joining and any automatic send of remaining speech", async () => {
+  for (const reason of ["focus", "entry", "input", "dialog", "tab"]) {
+    const b = sidebar(),
+      job = { request: "q", routing: "yes" };
+    b.setLabel("Send message");
+    await b.route({ ...job, action: "inspect" });
+    await b.route({ action: "continuing", request: "q" });
+    const doc = b.context.document,
+      original = doc.querySelector;
+    if (reason === "focus") doc.hasFocus = () => false;
+    if (reason === "entry")
+      b.context.navigation = { currentEntry: { key: "new" } };
+    if (reason === "input") b.editor.input();
+    if (reason === "dialog")
+      doc.querySelector = (s) => (s.includes("dialog") ? {} : original(s));
+    if (reason === "tab") vm.runInContext("interrupt()", b.context);
+    const reply = b.route({
+      ...job,
+      action: "draft",
+      joined: "yes",
+      text: "Both",
+    });
+    if (reason === "tab") await reply;
+    else await assert.rejects(reply);
+    assert.equal(b.editor.value, "");
+    doc.hasFocus = () => true;
+    doc.querySelector = original;
+    await b.route({ action: "draft", text: "Third", token: "next" });
+    await b.route({ action: "autoSend", token: "next" });
+    assert.equal(b.sent(), 0);
+    assert.equal(b.badge(), "MAN");
+  }
+});
+
+test("unusable sidebar degrades to manual dictation only on a verified composer", async () => {
+  for (const reason of ["large", "layout", "size", "duplicate"]) {
+    const b = sidebar(),
+      job = { request: "q", routing: "yes" };
+    if (reason === "large") b.rows.push(...Array(101).fill(b.rows[0]));
+    if (reason === "layout") b.rows[0].querySelector = () => null;
+    if (reason === "size") b.rows[0].title = "x".repeat(33000);
+    if (reason === "duplicate") b.rows[1].dataset.sidebarRow = "one";
+    await b.route({ ...job, action: "inspect" });
+    assert.equal(b.messages[0].unavailable, true);
+    assert.equal(b.messages[0].rows.length, 0);
+    await b.route({
+      ...job,
+      action: "draft",
+      fallback: "Sidebar unavailable.",
+      text: "Original",
+    });
+    assert.equal(b.editor.value, "Original");
+    assert.equal(b.badge(), "MAN");
+    await assert.rejects(b.route({ action: "inspect", request: "ordinary" }));
+  }
+});
+
+test("failed routing inspections notify the host and hold fresh dictation", async () => {
+  for (const reason of ["modal", "focus", "tab", "unavailable"]) {
+    const b = sidebar(),
+      job = { request: "old", routing: "yes" };
+    const doc = b.context.document,
+      original = doc.querySelector;
+    const tabs = b.context.chrome.tabs,
+      query = tabs.query;
+    if (reason === "modal")
+      doc.querySelector = (s) => (s.includes("dialog") ? {} : original(s));
+    if (reason === "focus") doc.hasFocus = () => false;
+    if (reason === "tab") b.context.location.origin = "https://example.org";
+    if (reason === "unavailable")
+      tabs.query = async () => [{ id: 1, active: true }];
+    const result = b.route({ ...job, action: "inspect" });
+    if (reason === "unavailable") await result;
+    else await assert.rejects(result);
+    assert.deepEqual(JSON.parse(JSON.stringify(b.messages)), [
+      { request: "old", abandoned: true },
+    ]);
+    doc.querySelector = original;
+    doc.hasFocus = () => true;
+    tabs.query = query;
+    b.context.location.origin = "http://127.0.0.1:3773";
+    await b.route({ ...job, action: "showSidebar" });
+    await b.route({ action: "draft", text: "Fresh sentence", token: "unsafe" });
+    await b.route({ action: "autoSend", token: "unsafe" });
+    assert.equal(b.editor.value, "Fresh sentence");
+    assert.equal(b.badge(), "MAN");
+    assert.equal(b.sent(), 0);
+    assert.deepEqual(b.clicks, []);
+  }
+});
+
+test("inspection timeout or tab loss abandons only the pending request", async () => {
+  for (const reason of ["focus", "timeout", "noise"]) {
+    const b = sidebar(),
+      job = { request: "old", routing: "yes" };
+    await b.route({ ...job, action: "inspect" });
+    if (reason === "noise")
+      await b.route({ action: "continuing", request: "old" });
+    if (reason === "focus") b.context.interrupt();
+    else await b.tick();
+    assert.equal(b.messages.at(-1).abandoned, true);
+    assert.equal(b.messages.at(-1).request, "old");
+    await b.route({ ...job, action: "draft", joined: "yes", text: "Stale" });
+    await b.route({ ...job, action: "inspect", request: "new" });
+    await b.route({ ...job, action: "showSidebar" });
+    await b.route({ ...job, request: "new", action: "draft", text: "Fresh" });
+    await b.tick();
+    assert.equal(b.editor.value, "Fresh");
+    assert.deepEqual(b.clicks, []);
+    assert.equal(b.messages.filter((m) => m.abandoned).length, 1);
+  }
+});
+
+test("focus loss during a pending tab lookup abandons before any rows", async () => {
+  const b = sidebar(),
+    tabs = b.context.chrome.tabs;
+  let release;
+  tabs.query = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  const lookup = b.route({
+    action: "inspect",
+    routing: "yes",
+    request: "early",
+  });
+  await new Promise(setImmediate);
+  b.context.interrupt();
+  release([{ active: true, id: 1, url: "http://127.0.0.1:3773/" }]);
+  await lookup;
+  assert.deepEqual(JSON.parse(JSON.stringify(b.messages)), [
+    { request: "early", abandoned: true },
+  ]);
+});
+
+test("Tab, menu choices and keyboard edits preserve a manual hold", async () => {
+  for (const step of ["tab", "menu", "edit"]) {
+    const b = step === "menu" ? menuBrowser() : completionBrowser(({ editor }) => {
+      editor.value += " completion";
+    });
+    await b.route({ action: "draft", manual: "yes", text: "Review @router" });
+    if (step === "tab") {
+      await b.route({ action: "tabKey", token: "tab" });
+      assert.equal(await b.context.dexterTab.done, true);
+      assert.notEqual(b.badge(), "2s");
+      await b.route({ action: "autoSend", token: "tab" });
+    } else if (step === "menu") {
+      b.menu.open = true;
+      await b.route({ action: "draft", option: "2", text: "choose two" });
+      assert.match(b.editor.value, /@tests\/router.py/);
+    } else b.editor.value += " edited";
+    await b.route({ action: "draft", text: "carefully", token: "more" });
+    assert.match(b.editor.value, /carefully$/);
+    assert.notEqual(b.badge(), "2s");
+    await b.route({ action: "autoSend", token: "more" });
+    assert.equal(b.sent(), 0);
+  }
+});
+
+test("Tab cannot arm auto-send after unresolved speech", async () => {
+  const b = completionBrowser(({ editor }) => {
+    editor.value = "Suggested prompt";
+  });
+  vm.runInContext("unresolved = true", b.context);
+  await b.route({ action: "tabKey", token: "tab" });
+  assert.equal(await b.context.dexterTab.done, true);
+  assert.equal(b.context.dexterDraft.manual, true);
+  assert.notEqual(b.badge(), "2s");
+  await b.route({ action: "autoSend", token: "tab" });
+  assert.equal(b.sent(), 0);
+});
+
+test("an interrupted mention render keeps the hold without authorizing send", async () => {
+  const b = menuBrowser();
+  await b.route({ action: "draft", manual: "yes", text: "Review @router" });
+  b.menu.open = true;
+  b.rows[1].click = () => { b.menu.open = false; };
+  await b.route({ action: "draft", option: "2", text: "choose two" });
+  b.context.dexterTab.cancel();
+  b.editor.value = "Review @tests/router.py ";
+  assert.ok(b.run({ action: "send" }).failure);
+  await b.route({ action: "draft", text: "carefully", token: "more" });
+  assert.match(b.editor.value, /carefully$/);
+  assert.notEqual(b.badge(), "2s");
+  await b.route({ action: "autoSend", token: "more" });
+  assert.equal(b.sent(), 0);
 });
 
 test("palette dictation preserves the draft and never schedules a send", async () => {

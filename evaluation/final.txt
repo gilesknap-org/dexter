@@ -1,0 +1,30 @@
+natural
+back Can you put me back where I just was?
+window Hop over to the window navigation chat
+voice Switch me into Dexter voice control
+working Are any threads doing something right now?
+input Which conversations need my attention right now?
+hideSidebar Could you tuck away the sidebar?
+showSidebar I'd like to see the side bar again
+showDetails Open up the details on the right
+hideDetails Would you hide this thread's details?
+help Can you display the list of things I can say?
+closeHelp Please put the voice commands away
+current What's the status of this conversation?
+dictation
+draft I noticed that the sidebar vanished after refresh
+draft It would be handy to see all the pending approvals
+draft How hard would it be to switch chats by topic?
+draft Describe the purpose of the details view
+draft We discussed opening the voice control thread yesterday
+draft Move the blocking work onto a separate thread
+draft The user clicked back and lost the text
+draft Could you document the shortcut to close the sidebar?
+draft Our help panel needs more examples
+draft Should the app remember which panels are hidden?
+draft If I ask for a list of jobs nothing appears
+draft Find the bug that prevents going back
+draft A colleague told me to dismiss the command list
+draft Does hiding the sidebar affect performance?
+draft Refactor the code for checking thread status
+draft Instead of saying go back I want to say return

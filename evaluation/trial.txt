@@ -1,0 +1,72 @@
+exact
+showSidebar Show the sidebar
+toggleSidebar Toggle sidebar
+hideDetails Hide thread details
+showDetails Show thread details
+working Which threads are busy?
+input Which threads need input?
+back Go back
+forward Go forward
+previous Previous thread
+next Next thread
+down Scroll down
+up Scroll up
+help Show phrases
+closeHelp Close help
+closeHelp Hide phrases
+newThread Open a new thread
+natural
+back Switch back
+back Switch back to the previous thread
+back Go back to where I was
+back Take me back to the conversation I was just having
+window Switch to the window navigation thread
+window Switch to the thread called Dexter window navigation
+window Can we jump over to the one about navigating windows?
+voice Open the Dexter voice control conversation
+shortcuts Take me to the thread about shortcut confirmation
+working What's still running in the sidebar?
+input Do any of my threads need me?
+hideDetails Get the thread details out of the way
+showSidebar Bring up the sidebar
+closeHelp Close the help panel
+help Remind me what I can say
+clarify Switch to the Dexter thread
+dictation
+draft Implement a thread switcher
+draft Switch to the worker thread before calling the callback
+draft Explain how to toggle the sidebar
+draft I tried to say go back but nothing happened
+draft Can we make the sidebar wider?
+draft Make close help more reliable
+draft Add a button to show thread details
+draft Write tests for next thread and previous thread
+draft The window navigation thread seems to work
+draft Should we change how go back works?
+draft When I say switch back it gets typed
+draft Go back to thread safety
+draft Can you review pull request nine?
+draft Send it to the test server
+draft Please fix the code that opens a new thread
+draft Close the file handle after writing
+fresh
+draft Can you make a shortcut for jumping to the next thread?
+draft Please check the diff for regressions
+draft Let's design a better way to open the sidebar
+draft I want to be able to switch threads by name
+draft I said hide the details and it worked
+draft Add a unit test for the back button
+draft Have we got the local model working yet?
+draft What happens if I close the sidebar?
+draft Update the command reference
+draft Change the title of the window in the code
+draft Explain how threads work in Python
+draft The sidebar is still showing
+back Return me to the chat I had open before
+window Let's switch over to window navigation
+working Are there any active jobs in T3?
+showDetails Bring up the details for this thread
+toggleSidebar Toggle the side bar for me
+voice Go to the voice control chat please
+closeHelp Dismiss the phrase list
+input Which chats are awaiting my reply?

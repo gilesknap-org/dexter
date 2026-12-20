@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from . import navigation
 from .claude import ACTIONS, candidate
+from .intent import coding_subject
 from .keys import Shortcuts, parse_chord
 
 WORDS: dict[str, str] = dict(
@@ -157,6 +158,7 @@ class Router:
     sleep: str = "Dexter, go to sleep"
     awake: bool = False
     automatic: bool = False
+    hybrid: bool = False
     classify: Callable[[str], str] | None = None
 
     shortcuts: Shortcuts = field(default_factory=Shortcuts, init=False)
@@ -251,6 +253,12 @@ class Router:
             if trace is not None:
                 trace["match"] = "literal"
             return {"action": "draft", "text": literal[1].strip()}
+        if (
+            self.hybrid
+            and self.awake
+            and re.fullmatch(r"""\s*["“‘'`].+["”’'`][.,?!]?\s*""", text, re.S)
+        ):
+            return {"action": "draft", "text": text.strip()}
         if key == normalize(self.sleep):
             self.awake = False
             return {"action": "sleep"}
@@ -308,12 +316,17 @@ class Router:
         nav_key = key.removeprefix(prefix)
         if normalize(self.wake) == "hey dexter":
             nav_key = nav_key.removeprefix("dexter ")
-        if not option and (local := navigation.request(nav_key, trace)):
+        if not option and (
+            local := navigation.request(nav_key, trace, hybrid=self.hybrid)
+        ):
             if local["action"] == "draft":
                 local["text"] = text.strip()
+            if self.hybrid and local.get("intent") == "find":
+                local["keywords"] = "yes"
             return local
         if (
-            self.classify
+            not self.hybrid
+            and self.classify
             and len(text) <= 160
             and not re.search(r"\bthreads?\b", key)
             and candidate(key)
@@ -329,9 +342,92 @@ class Router:
         # Only the focused browser knows whether suggestions are open.
         if option:
             draft["option"] = option
-        if self.automatic and complete(text):
+        coding = self.hybrid and coding_request(key)
+        if (
+            self.hybrid
+            and not coding
+            and len(text) <= 320
+            and control_candidate(key, text)
+        ):
+            draft.update(action="inspect", intent="route")
+        elif self.hybrid and self.automatic and not coding and uncertain_control(key):
+            draft["manual"] = "yes"
+        elif self.automatic and complete(text):
             draft["token"] = secrets.token_hex(12)
         return draft
+
+
+def coding_request(key: str) -> bool:
+    """Only clear task verbs and explicit software rollback targets bypass review."""
+    task = re.sub(r"^(?:please )?(?:(?:can|could|would) you )?(?:please )?", "", key)
+    if re.match(
+        r"^(?:implement|fix|debug|review|explain|write|design|add|build|refactor|"
+        r"update|document|test|rename|change|compare)\b",
+        task,
+    ):
+        return True
+    if coding_subject(task) and not re.search(
+        r"\b(?:switch to|jump|take me|navigate|hop|chat|thread|conversation|t3)\b|"
+        r"^(?:open|pull up|go to)\b",
+        task,
+    ):
+        return True
+    if re.search(r"\b(?:chat|thread|conversation|t3|sidebar|panel)\b", task):
+        return False
+    return bool(
+        re.match(
+            r"^(?:go back|return|revert) to (?:the )?(?:previous|original|old|earlier) "
+            r"(?:implementation|algorithm|schema|api|parser|config(?:uration)?|"
+            r"data structure|function|commit)\b",
+            task,
+        )
+    )
+
+
+def uncertain_control(key: str) -> bool:
+    """Catch control vocabulary even when the request grammar missed it."""
+    return bool(
+        re.search(
+            r"\b(?:t3|side ?bar|panels?|panes?|details?|threads?|chats?|agents?|"
+            r"conversations?|help|phrases?|commands?|back|forward|switch|jump|"
+            r"navigate|return|restore|busy|running|approvals?|input|reply|"
+            r"attention|jobs?)\b",
+            key,
+        )
+    )
+
+
+def control_candidate(key: str, text: str) -> bool:
+    """Only ask about direct requests or status questions, never reports."""
+    if re.search(r'["“”‘`]', text) or re.search(
+        r"\b(?:thread safety|thread pool|callback|source code|implementation|"
+        r"(?:worker|main|ui|render|background|separate|blocking) thread|"
+        r"why|reasons?|explanations?|causes?|caused|because|how (?!many\b)|"
+        r"if|unless|when|whenever|once|after|until|next time|later|tomorrow|"
+        r"on (?:startup|launch|login)|in future|in the future|"
+        r"implement|fix|debug|review|explain|write|design|add|build|"
+        r"make|tests?|regressions?|what (?:would |will )?happens?|"
+        r"what if|is it possible|would it|could it)\b",
+        key,
+    ):
+        return False
+    if navigation.non_chat_destination(key):
+        return False
+    phrase = re.sub(
+        r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
+        r"|let s |let me |i d like to |i need to |i want to )?(?:please )?",
+        "",
+        key,
+    )
+    return bool(
+        re.match(
+            r"^(?:switch|jump|hop|head|move|take|return|bring|go|navigate|back|forward|"
+            r"open|close|show|hide|toggle|collapse|expand|dismiss|put|get|pull|tuck|"
+            r"restore|reveal|display|list|see|remind|tell|give|"
+            r"what|which|any|is|are|do any|do i owe|who|where|how many)\b",
+            phrase,
+        )
+    )
 
 
 def complete(text: str) -> bool:

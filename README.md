@@ -339,6 +339,122 @@ request from warm median and worst latency. Confirm the server receives
 no exact-command or idle requests. Repeat with GPU offload disabled or
 adjust the GPU layers if sharing memory with another workload.
 
+### Optional conversational routing in T3
+
+Extension 0.1.11 and the matching native host can use Qwen3 4B Instruct
+on a trusted local llama.cpp server. This is a separate opt-in from
+description matching. Start in manual send mode. Unfamiliar wording can
+still be mistaken for dictation, especially without a clear UI reference.
+
+```sh
+llama-server -m "$MODEL" --host 127.0.0.1 --port 8091 --alias local \
+  -ngl 99 -c 8192 -np 1 --no-ui --log-disable
+```
+
+Set `MODEL` to the GGUF path. Keep the server private and disable request
+logging. In another shell, enable routing and restart the listener after
+reloading the extension.
+
+```sh
+mkdir -p ~/.config/dexter
+printf '8091\n' > ~/.config/dexter/intent-port
+```
+
+Remove `intent-port` and restart to disable it. Either local port file,
+even an invalid one, suppresses Claude. Remove `use-claude` as well if you
+want remote classification to stay off after removing the ports.
+
+- Exact commands, shortcut confirmation and “Dictate literally …” still
+  run first. Literal dictation always requires manual send. Try “Switch
+  back”, “Switch to the window navigation thread”, “Bring up the sidebar”
+  or “Which chats are awaiting my reply?” History needs previous observed
+  thread visits in the same document.
+- Python filters common coding prompts, reports and quotations and looks
+  for a direct request or status question of up to 320 characters. Other
+  speech stays dictation. “Add a button to show thread details” and
+  “Go back to thread safety” are prompts. Questions about causes or how
+  a command works and requests for a future condition stay dictation.
+  For an immediate action, try “Restore the sidebar” or “Switch back”.
+  A named destination without a chat reference can be mistaken for a
+  non-navigation request. Say “Switch to thread named …” for those titles.
+- Only local T3 supplies browser context. The fixed IPv4 loopback endpoint
+  receives the candidate text, app, current title, up to 40 visible names
+  including projects (100 characters each), up to three recent visible
+  names, panel and help states and whether a draft exists. No composer
+  contents, audio, URLs or thread IDs go to the model. Simulation prints
+  the routing request without browser context or inference.
+- Grammar and Python limit replies to draft, clarification, visible title
+  suggestions, history, status, sidebar, details and voice help. Say
+  “Choose thread one” to accept a suggested match. Even a single model
+  nomination needs confirmation. Panel toggles require the word “toggle”.
+  The classifier can dismiss voice help only when it is open. It cannot
+  send, discard, approve, change settings or issue shortcuts.
+- With automatic sending enabled, Python can still arm clear, complete
+  dictation such as “Add a button to show thread details” or “Go back to
+  the previous implementation of the cache”. These are wording heuristics.
+  A coding prompt mentioning UI controls may need a manual send, and an
+  unfamiliar control can still be mistaken for ordinary dictation. Model-routed
+  drafts and uncertain control phrases stay manual, including after more
+  dictation is appended. Look for the MAN badge. Review the whole draft
+  and say “Send it” or “Discard draft”.
+- If you continue speaking while classification is pending, Dexter ignores
+  the model reply. The native host keeps the first sentence in memory and
+  joins it with your next dictated sentence in order as one manual draft.
+  A second conversational request during this interval also counts as text.
+  Exact commands still take precedence. Say “Wait” or “Cancel” to abandon
+  the pending sentence. “Discard draft” still discards an owned draft.
+  Chrome and the native host allow six seconds for the routing request.
+  If speech resumes in that interval, they allow up to 35 seconds from
+  speech onset for a continuation. Noise without a transcript cannot
+  extend that deadline again. A failed inspection, loss of focus or tab
+  change abandons the request. After abandonment or expiry, the next
+  dictated sentence starts separately and may be held for manual review
+  to prevent a partial automatic send. Check the badge and repeat any
+  missing text in the intended T3 composer.
+- The request has a four-second inference deadline and a 12-token output
+  limit. For a timeout, invalid answer, busy resolver or unavailable server,
+  Dexter keeps the original speech as a manual draft only if the focused T3
+  document, location, navigation entry and unedited composer still match.
+  An oversized or unreadable sidebar also falls back to manual dictation.
+  Changes to unrelated rows do not block a draft. Selection and status
+  replies still require matching rows and activity. A hidden sidebar limits
+  status and history. A dialog, lost focus, changed editor or stale request
+  can prevent insertion entirely. Hover over the badge for the reason.
+  A different app would need its own
+  resolver, browser context checks and execution policy.
+
+To supply examples, optionally create `~/.config/dexter/intent-examples.json`
+and restart. Use a JSON object with up to 16 short synthetic examples
+(160 characters each, 8 KiB file limit). Only fixed labels from
+`src/dexter/intent.py` are accepted. Examples guide the classifier for
+eligible requests. They cannot add actions or bypass the Python rules.
+Dexter neither collects transcripts for this file nor trains the model.
+
+```json
+{"Show the patch in the report": "draft", "Bring back my last chat": "back"}
+```
+
+#### Reproduce the routing evaluation
+
+With the server above running, use a clean checkout and run
+
+```sh
+uv run --locked python evaluation/run.py 8091 evaluation/trial.txt \
+  evaluation/held-out.txt evaluation/final.txt evaluation/regression.txt \
+  evaluation/fresh.txt evaluation/blind.txt evaluation/paraphrases.txt \
+  evaluation/validation.txt evaluation/mixed.txt evaluation/continuation.txt
+```
+
+Stop the server afterwards. The runner uses synthetic text, a fixed sidebar
+and seeded history, with no user config, Chrome or microphone. It times the
+production router and resolver after warmup and reports mismatches by line.
+A correct single suggestion counts as a title match, multiple options count
+as clarification. Timings exclude speech recognition, Chrome and confirmation.
+The runner enables automatic sending and counts tokens issued for controls
+and dictation separately. It never sends anything. Help is open for dismissal
+cases. The first nine sets informed development. The continuation set was
+reserved for this revision. Use new examples for future blind tests.
+
 ## Target session
 
 > Hey Dexter.  
@@ -380,8 +496,8 @@ Protect the file with mode 600. To opt in, run
 Dexter. Remove that marker and restart to disable. This applies to simulate
 and listen as well as Chrome.
 
-The local thread resolver never uses Claude. With Claude enabled and no
-`llama-port` file, exact commands, literal dictation and phrases containing
+The local thread resolver never uses Claude. With Claude enabled and neither
+`llama-port` nor `intent-port` present, exact commands, literal dictation and phrases containing
 “thread” or “threads” still stay local. Other short phrases that resemble
 navigation requests (up to 14 words and 160 characters) may be sent as text
 to Claude Haiku 5.5, including dictation that matches that pattern. Standard

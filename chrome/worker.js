@@ -13,6 +13,8 @@ function execute({
   choices,
   choice,
   recent,
+  routing,
+  manual,
 }) {
   try {
     globalThis.dexterTab?.cancel();
@@ -30,6 +32,193 @@ function execute({
     if (choice && (notice?.request !== choice || notice.url !== location.href))
       throw Error("Repeat thread request");
     const help = globalThis.dexterHelp;
+    const t3 =
+      location.origin === "http://127.0.0.1:3773" &&
+      document.title.includes("T3 Code");
+    const form = document.querySelector("[data-chat-composer-form]");
+    const editor = form?.querySelector('[contenteditable="true"], textarea');
+    const raw = () => editor.value ?? editor.innerText;
+    const read = () => raw().trim();
+    const enabled = (node) =>
+      node.checkVisibility() &&
+      !node.disabled &&
+      node.getAttribute("aria-disabled") !== "true" &&
+      !node.closest("[inert],[hidden],[aria-hidden=true]");
+    if (routing || action === "inspect" || action === "selectThread") {
+      if (
+        !t3 ||
+        document.querySelector("dialog[open], [aria-modal=true]") ||
+        (help?.dialog.open && !routing)
+      )
+        throw Error("Open local T3 first");
+      const prior = globalThis.dexterSnapshot;
+      const entry = globalThis.navigation?.currentEntry?.key;
+      if (routing && action === "draft") {
+        // Draft ownership depends on the composer, never unrelated rows.
+        if (
+          !request ||
+          prior?.request !== request ||
+          prior.url !== location.href ||
+          prior.entry !== entry ||
+          prior.editor !== editor ||
+          prior.draft !== (editor ? read() : undefined) ||
+          prior.edited
+        )
+          throw Error("Draft changed. Repeat the full dictation.");
+        globalThis.dexterSnapshot = null;
+      } else {
+        let nodes = [],
+          rows = [],
+          unavailable = false;
+        try {
+          nodes = [
+            ...document.querySelectorAll(
+              '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]',
+            ),
+          ].filter(enabled);
+          if ((!routing && !nodes.length) || nodes.length > 100)
+            throw Error("Show up to 100 sidebar threads");
+          rows = nodes.map((node) => {
+            const label = node.getAttribute("aria-label");
+            const title = node.querySelector("span.text-start.text-sm")
+              ?.firstChild?.textContent;
+            if (!title || !(label === title || label.startsWith(title + ", ")))
+              throw Error("Unknown T3 sidebar layout");
+            const parts = label.slice(title.length + 2).split(", ");
+            const status = [
+              "Working",
+              "Goal",
+              "Setting up",
+              "Approval",
+              "Needs you",
+              "Limited",
+              "Request",
+              "Input",
+              "Waiting",
+              "Pending",
+              "Done",
+              "Failed",
+              "Ready",
+              "Stopped",
+              "Woke",
+              "Unsent draft",
+            ].includes(parts[0])
+              ? parts.shift()
+              : "";
+            return {
+              id: node.dataset.sidebarRow,
+              title,
+              project: parts.join(", "),
+              status,
+              age:
+                node.querySelector("span.tabular-nums")?.textContent.trim() ||
+                "",
+              current: node.getAttribute("aria-current") === "page",
+            };
+          });
+          if (
+            JSON.stringify(rows).length > 32000 ||
+            rows.some(
+              (r) =>
+                !r.id ||
+                Object.values(r).some(
+                  (v) => typeof v === "string" && v.length > 512,
+                ),
+            ) ||
+            new Set(rows.map((r) => r.id)).size !== rows.length ||
+            rows.filter((r) => r.current).length > 1
+          )
+            throw Error("Sidebar too large or ambiguous");
+        } catch (error) {
+          if (!routing || action !== "inspect") throw error;
+          rows = [];
+          unavailable = true;
+        }
+        // Only relative activity selection depends on the changing age labels.
+        const includeAge =
+          action === "inspect" ? recent === "yes" : prior?.includeAge;
+        function pressed(selector) {
+          const controls = [...document.querySelectorAll(selector)].filter(
+            enabled,
+          );
+          const state =
+            controls.length === 1 && controls[0].getAttribute("aria-pressed");
+          return state === "true" ? true : state === "false" ? false : null;
+        }
+        const context = routing
+          ? {
+              app: "T3",
+              sidebar: pressed('button[data-slot="sidebar-trigger"]'),
+              details: pressed(
+                'button[aria-label="Toggle thread details panel"]',
+              ),
+              help: !!help?.dialog.open,
+              draft: !!(editor && read()),
+            }
+          : undefined;
+        const snapshot = JSON.stringify([
+          location.href,
+          context,
+          globalThis.navigation?.currentEntry?.key,
+          rows.map(({ age, status, ...identity }) => identity),
+        ]);
+        const activity = JSON.stringify([
+          rows.map(({ age, status }) => (includeAge ? [age, status] : status)),
+        ]);
+        if (action === "inspect") {
+          const snapshotState = {
+            entry,
+            snapshot,
+            activity,
+            editor,
+            draft: routing && editor ? read() : undefined,
+            request,
+            includeAge,
+            url: location.href,
+          };
+          globalThis.dexterSnapshot = snapshotState;
+          if (routing && editor) {
+            globalThis.dexterEditGuard?.abort();
+            const guard = new AbortController();
+            globalThis.dexterEditGuard = guard;
+            editor.addEventListener(
+              "input",
+              () => {
+                snapshotState.edited = true;
+              },
+              { once: true, signal: guard.signal },
+            );
+          }
+          return { rows, context, unavailable };
+        }
+
+        const dependsOnActivity =
+          action === "notice" || action === "selectThread";
+        if (
+          !request ||
+          prior?.request !== request ||
+          prior.snapshot !== snapshot ||
+          (dependsOnActivity && prior.activity !== activity)
+        )
+          throw Error("Sidebar changed. Repeat command.");
+        if (
+          routing &&
+          (prior.editor !== editor ||
+            prior.draft !== (editor ? read() : undefined))
+        )
+          throw Error("Draft changed. Repeat command.");
+        if (action !== "notice") globalThis.dexterSnapshot = null;
+        if (action === "selectThread") {
+          const matches = nodes.filter(
+            (node) => node.dataset.sidebarRow === id,
+          );
+          if (matches.length !== 1) throw Error("Thread unavailable");
+          releaseDraft();
+          matches[0].click();
+          return;
+        }
+      }
+    }
     if (action === "closeHelp") {
       help?.dialog.close();
       return;
@@ -232,14 +421,11 @@ function execute({
       }
       return true;
     }
-    const t3 =
-      location.origin === "http://127.0.0.1:3773" &&
-      document.title.includes("T3 Code");
-    const form = document.querySelector("[data-chat-composer-form]");
-    const editor = form?.querySelector('[contenteditable="true"], textarea');
-    const raw = () => editor.value ?? editor.innerText;
-    const read = () => raw().trim();
     const previous = globalThis.dexterDraft;
+    // A keyboard edit invalidates ownership, but must not lift a hold.
+    const heldBefore = () =>
+      !!(manual || (previous?.manual && previous.url === location.href &&
+        previous.editor === editor && editor && read()));
     const ownsDraft = () =>
       previous &&
       previous.url === location.href &&
@@ -345,7 +531,9 @@ function execute({
       if (!row) throw Error("No matching composer suggestion");
       const before = raw();
       const url = location.href;
-      globalThis.dexterDraft = null;
+      const held = heldBefore();
+      // Keep the hold even if capture times out, without claiming the text.
+      globalThis.dexterDraft = held ? { editor, url, manual: true } : null;
       row.click();
       // T3 renders mentions asynchronously. Never adopt unrelated later edits.
       const controller = new AbortController();
@@ -362,7 +550,7 @@ function execute({
         )
           return cancel();
         if (raw() !== before && read()) {
-          globalThis.dexterDraft = { editor, url, text: read() };
+          globalThis.dexterDraft = { editor, url, text: read(), manual: held };
         } else if (remaining) {
           return setTimeout(() => capture(remaining - 1), 25);
         }
@@ -386,6 +574,7 @@ function execute({
       // changed composer when T3 handled Tab and retained focus.
       const url = location.href;
       const before = read();
+      const held = heldBefore();
       const controller = new AbortController();
       const { signal } = controller;
       const cancel = () => controller.abort();
@@ -417,7 +606,7 @@ function execute({
                 return cancel();
               const text = read();
               if (!text || text === before) return setTimeout(capture, 25);
-              globalThis.dexterDraft = { editor, url, text, token };
+              globalThis.dexterDraft = { editor, url, text, manual: held, token: held ? undefined : token };
               resolve(true);
               cancel();
             };
@@ -427,7 +616,7 @@ function execute({
         );
       });
       globalThis.dexterTab = { done, cancel };
-      return { tab: true };
+      return { tab: true, manual: held };
     }
     if (action === "hints") {
       document.activeElement?.blur();
@@ -540,11 +729,6 @@ function execute({
       setTimeout(() => box.remove(), 30000);
       return;
     }
-    const enabled = (node) =>
-      node.checkVisibility() &&
-      !node.disabled &&
-      node.getAttribute("aria-disabled") !== "true" &&
-      !node.closest("[inert],[hidden],[aria-hidden=true]");
     function control(selector) {
       const nodes = [...document.querySelectorAll(selector)].filter(enabled);
       if (nodes.length !== 1)
@@ -566,80 +750,6 @@ function execute({
         (panel[1] === "show") !== (pressed === "true")
       )
         button.click();
-      return;
-    }
-    if (action === "inspect" || action === "selectThread") {
-      const nodes = [
-        ...document.querySelectorAll(
-          '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]',
-        ),
-      ].filter(enabled);
-      if (!nodes.length || nodes.length > 100)
-        throw Error("Show up to 100 sidebar threads");
-      const rows = nodes.map((node) => {
-        const label = node.getAttribute("aria-label");
-        const title = node.querySelector("span.text-start.text-sm")?.firstChild
-          ?.textContent;
-        if (!title || !(label === title || label.startsWith(title + ", ")))
-          throw Error("Unknown T3 sidebar layout");
-        const parts = label.slice(title.length + 2).split(", ");
-        const status = [
-          "Working",
-          "Goal",
-          "Setting up",
-          "Approval",
-          "Needs you",
-          "Limited",
-          "Request",
-          "Input",
-          "Waiting",
-          "Pending",
-          "Done",
-          "Failed",
-          "Ready",
-          "Stopped",
-          "Woke",
-          "Unsent draft",
-        ].includes(parts[0])
-          ? parts.shift()
-          : "";
-        return {
-          id: node.dataset.sidebarRow,
-          title,
-          project: parts.join(", "),
-          status,
-          age:
-            node.querySelector("span.tabular-nums")?.textContent.trim() || "",
-          current: node.getAttribute("aria-current") === "page",
-        };
-      });
-      // Only relative activity selection depends on the changing age labels.
-      const prior = globalThis.dexterSnapshot;
-      const includeAge =
-        action === "inspect" ? recent === "yes" : prior?.includeAge;
-      const snapshot = JSON.stringify([
-        location.href,
-        globalThis.navigation?.currentEntry?.key,
-        includeAge ? rows : rows.map(({ age, ...identity }) => identity),
-      ]);
-      if (action === "inspect") {
-        if (JSON.stringify(rows).length > 32000)
-          throw Error("Sidebar too large");
-        globalThis.dexterSnapshot = {
-          snapshot,
-          request,
-          includeAge,
-          url: location.href,
-        };
-        return { rows };
-      }
-      globalThis.dexterSnapshot = null;
-      if (!request || prior?.request !== request || prior.snapshot !== snapshot)
-        throw Error("Sidebar changed. Repeat command.");
-      const matches = nodes.filter((node) => node.dataset.sidebarRow === id);
-      if (matches.length !== 1) throw Error("Thread unavailable");
-      releaseDraft();
-      matches[0].click();
       return;
     }
     function releaseDraft() {
@@ -680,6 +790,7 @@ function execute({
       text = (claude ? "/" : "$") + text;
     }
     if (["draft", "composer", "skill"].includes(action)) {
+      const held = !!routing || heldBefore();
       editor.focus();
       if (document.activeElement !== editor) throw Error("Cannot focus draft");
       if (choosing) token = undefined;
@@ -698,13 +809,14 @@ function execute({
       document.execCommand("insertText", false, addition);
       if (read() !== expected) throw Error("Check draft");
       globalThis.dexterDraft = {
+        manual: held,
         editor,
         url: location.href,
         text: expected,
-        token,
+        token: held ? undefined : token,
       };
       if (choosing) return { choosing: true };
-      return { drafted: true };
+      return { drafted: true, manual: held };
     }
     if (!ownsDraft()) throw Error("No matching Dexter draft");
     if (
@@ -768,6 +880,8 @@ let port;
 let pending;
 let waiting;
 let inspection;
+// Keep automatic submission off until a routed utterance has landed safely.
+let unresolved = false;
 let generation = 0;
 
 // A single timer in the native-connected worker. No independent page timer
@@ -879,10 +993,28 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.decision === "dismiss") finish(job);
 });
 
+function clearInspection(completed = false) {
+  const job = inspection;
+  inspection = undefined;
+  if (!job?.routing) return;
+  clearTimeout(job.timer);
+  if (!completed) port?.postMessage({ request: job.request, abandoned: true });
+}
+
+function limitInspection(job, ms) {
+  if (job.timer) clearTimeout(job.timer);
+  job.deadline = Date.now() + ms;
+  job.timer = setTimeout(() => {
+    if (inspection !== job) return;
+    interrupt();
+    status("?", "Speech request expired. Repeat the full dictation.");
+  }, ms);
+}
+
 function interrupt() {
   if (promptJob) finish(promptJob);
   generation++;
-  inspection = undefined;
+  clearInspection();
   if (waiting) clearTimeout(waiting.timer);
   if (pending || waiting) {
     status(automatic ? "AUT" : "ON", "Automatic send cancelled");
@@ -912,6 +1044,31 @@ function status(text, title) {
 }
 async function route(message) {
   const { action } = message;
+  if (action === "continuing") {
+    if (
+      inspection?.routing &&
+      inspection.request === message.request &&
+      !inspection.continuing &&
+      Date.now() < inspection.deadline
+    ) {
+      inspection.continuing = true;
+      limitInspection(inspection, 35000);
+      return status("MAN", "Continuing dictation. Say Wait to cancel.");
+    }
+    return status(
+      "?",
+      "Original composer unavailable. Repeat the full dictation.",
+    );
+  }
+  if (message.routing && action === "inspect") unresolved = true;
+  if (["hold", "cancel", "discard"].includes(action)) unresolved = false;
+  if (unresolved && ["draft", "tabKey"].includes(action) && !message.routing)
+    message = {
+      ...message,
+      token: undefined,
+      manual: "yes",
+      fallback: "Previous speech may be missing.",
+    };
   if (action === "confirm") return decide(message.request);
   if (action === "dismiss") {
     if (!message.request) interrupt();
@@ -920,15 +1077,25 @@ async function route(message) {
   }
   if (action === "autoSend" && (!pending || pending.token !== message.token))
     return;
-  const reply = action === "notice" || action === "selectThread";
+  const reply =
+    action === "notice" ||
+    action === "selectThread" ||
+    (message.routing && action !== "inspect");
   const source = inspection;
   if (
     reply &&
     (!source ||
       source.request !== message.request ||
-      Date.now() > source.deadline)
-  )
+      source.routing !== message.routing ||
+      (source.continuing && !message.joined) ||
+      !source.documentId ||
+      Date.now() >= source.deadline)
+  ) {
+    if (message.joined)
+      status("?", "Original composer unavailable. Repeat the full dictation.");
     return;
+  }
+  if (reply) clearInspection(true);
   const scheduled = pending;
   if (action === "autoSend") pending = undefined;
   else interrupt();
@@ -945,6 +1112,18 @@ async function route(message) {
       : "Listening with manual sending",
   );
   if (action === "wake") return;
+  if (action === "inspect" && message.routing) {
+    // Own the request before awaiting focus, tab lookup or script injection.
+    const job = { request: message.request, routing: message.routing };
+    inspection = job;
+    limitInspection(job, 6000);
+    try {
+      await dispatch(message, scheduled, {});
+    } finally {
+      if (inspection === job && !job.documentId) clearInspection();
+    }
+    return;
+  }
   if (action !== "prompt")
     return dispatch(message, scheduled, { source: reply ? source : undefined });
   const job = { request: message.request };
@@ -968,6 +1147,7 @@ async function dispatch(message, scheduled, { job, source }) {
   const index = tabs.findIndex((tab) => tab.active);
   if (index < 0) throw Error("No active tab");
   if (source && tabs[index].id !== source.tab) return;
+  if (action === "inspect" && message.routing) inspection.tab = tabs[index].id;
   if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return;
   if (action === "nextTab" || action === "prevTab") {
     const delta = action === "nextTab" ? 1 : -1;
@@ -1015,7 +1195,7 @@ async function dispatch(message, scheduled, { job, source }) {
   }
   if (action === "tabKey" && result.result?.tab) {
     port.postMessage("\t");
-    if (!message.token) return;
+    if (!message.token && !result.result.manual) return;
     const [completion] = await chrome.scripting.executeScript({
       target: { tabId: tabs[index].id, documentIds: [result.documentId] },
       func: () => globalThis.dexterTab?.done,
@@ -1026,16 +1206,23 @@ async function dispatch(message, scheduled, { job, source }) {
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
   if (action === "inspect" && result.result?.rows && result.documentId) {
-    inspection = {
-      request: message.request,
-      tab: tabs[index].id,
-      documentId: result.documentId,
-      deadline: Date.now() + 6000,
-    };
+    if (message.routing) {
+      if (Date.now() >= inspection.deadline) return;
+      inspection.documentId = result.documentId;
+    } else {
+      inspection = {
+        request: message.request,
+        tab: tabs[index].id,
+        documentId: result.documentId,
+        deadline: Date.now() + 6000,
+      };
+    }
     port.postMessage({
       request: message.request,
       document: result.documentId,
       rows: result.result.rows,
+      context: result.result.context,
+      unavailable: result.result.unavailable,
     });
     return;
   }
@@ -1048,6 +1235,14 @@ async function dispatch(message, scheduled, { job, source }) {
       });
     } else if (result.result?.clicked) sent();
     else throw Error("Draft no longer available");
+  }
+  if (source?.routing || result.result?.manual) unresolved = false;
+  if (result.result?.manual) {
+    return status(
+      "MAN",
+      (message.fallback ? message.fallback + " " : "") +
+        "Draft held for manual send. Say Send it or Discard draft.",
+    );
   }
   if ((result.result?.drafted || result.result?.tab) && message.token) {
     pending = { tab: tabs[index].id, token: message.token };

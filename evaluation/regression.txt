@@ -1,0 +1,21 @@
+natural
+draft Change the tooltip to say switch back
+draft The last time I asked you to show the sidebar it froze
+draft Could the details panel open automatically on failure?
+draft Let's add a keyboard binding for the previous conversation
+draft What would it take to show which threads are blocked?
+draft Please undo the change that hides the sidebar
+draft My question is about the window navigation thread
+draft Rename the function that opens a new thread
+draft Compare show sidebar with toggle sidebar
+draft We should probably get rid of the thread details button
+draft Put the words send it in the docs
+draft The command to discard the draft should require confirmation
+back Can I get back to the conversation I just left?
+showSidebar I need to see my T3 sidebar again
+hideDetails Could you tuck away the details pane for me?
+input Do I owe any of the agents a reply?
+working Which of my T3 conversations are still working?
+showDetails Can I see the details of this conversation?
+hideSidebar Get the list of threads out of my way please
+window Take me over to the conversation on navigating windows
