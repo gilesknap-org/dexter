@@ -271,7 +271,8 @@ function execute({
       editor &&
       document.querySelector('[data-composer-command-drawer="true"]');
     const choosing = drawer && drawer.checkVisibility();
-    if (choosing && (option || action === "tabKey" || action === "cancel")) {
+    const cancelMenu = action === "cancel" && document.activeElement === editor;
+    if (choosing && (option || action === "tabKey" || cancelMenu)) {
       if (
         document.activeElement !== editor ||
         !editor.checkVisibility() ||

@@ -99,9 +99,11 @@ COMMANDS = {
 }
 
 
-def composer_query(key: str) -> dict[str, str] | None:
+def composer_query(key: str, text: str) -> dict[str, str] | None:
     if key.startswith("at file "):
-        name = key.removeprefix("at file ")
+        # The transcriber may already have rendered spoken separators.
+        parts = re.findall(r"[a-z0-9]+|[./_-]", text.lower())
+        name = " ".join(parts[parts.index("file") + 1 :]).rstrip(" .")
         name = re.sub(r"\bdot pie\b", "dot py", name)
         for word, symbol in (
             ("forward slash", "/"),
@@ -111,6 +113,7 @@ def composer_query(key: str) -> dict[str, str] | None:
             ("dash", "-"),
         ):
             name = re.sub(rf" *\b{word}\b *", symbol, name)
+        name = re.sub(r" *([./_-]) *", r"\1", name)
         return {"action": "composer", "text": "@" + name.replace(" ", "-")}
     match = re.fullmatch(r"(skill|dollar skill|slash skill|slash) (.+)", key)
     if not match:
@@ -236,7 +239,7 @@ class Router:
             if command in {"autoOn", "autoOff"}:
                 self.automatic = command == "autoOn"
             return {"action": command}
-        if query := composer_query(key):
+        if query := composer_query(key, text):
             return query
         if chord := parse_chord(key):
             return self.shortcuts.request(chord)

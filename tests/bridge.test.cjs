@@ -733,9 +733,12 @@ test("menu guards reject stale selections and a countdown that predates the draw
   assert.equal(b.sent(), 0);
 });
 
-test("cancel outside the composer drawer still dismisses Vimium hints", () => {
+test("cancel dismisses Vimium hints even with a blurred drawer", () => {
   const b = menuBrowser();
   b.context.document.activeElement = { matches: () => false };
-  b.context.dexterHints = { url: b.context.location.href, time: Date.now() };
-  assert.equal(b.run({ action: "cancel" }), "!");
+  for (const open of [false, true]) {
+    b.menu.open = open;
+    b.context.dexterHints = { url: b.context.location.href, time: Date.now() };
+    assert.equal(b.run({ action: "cancel" }), "!");
+  }
 });
