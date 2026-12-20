@@ -13,6 +13,7 @@ from typing import Any
 
 import numpy as np
 
+AUTO_SEND_SECONDS = 2
 CACHE = Path.home() / ".cache/dexter"
 MODEL = "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming"
 BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/"
@@ -163,7 +164,10 @@ class SilenceGate:
             self.token = ""
             return {"action": "speech"}
         self.frames += 512
-        if self.frames >= 4 * 16000 and time.monotonic() - self.start >= 4:
+        if (
+            self.frames >= AUTO_SEND_SECONDS * 16000
+            and time.monotonic() - self.start >= AUTO_SEND_SECONDS
+        ):
             token, self.token = self.token, ""
             return {"action": "autoSend", "token": token}
         return None
