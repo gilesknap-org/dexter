@@ -248,7 +248,7 @@ let generation = 0;
 // can keep submitting after the user stops Dexter or changes tabs.
 function scheduleRetry(job) {
   waiting = job;
-  status("BUSY", "Waiting for T3 to finish. Say Wait to cancel.");
+  status("BSY", "Waiting for T3 to finish. Say Wait to cancel.");
   port?.postMessage("thread-busy");
   async function check() {
     if (waiting !== job) return;
@@ -279,7 +279,7 @@ function scheduleRetry(job) {
 
 function sent() {
   port?.postMessage("send-clicked");
-  status("SENT", "Clicked the T3 send button");
+  status("OK", "Clicked the T3 send button");
 }
 let automatic = false;
 function reportFailure(error) {
@@ -296,7 +296,7 @@ function interrupt() {
   generation++;
   if (waiting) clearTimeout(waiting.timer);
   if (pending || waiting) {
-    status(automatic ? "AUTO" : "ON", "Automatic send cancelled");
+    status(automatic ? "AUT" : "ON", "Automatic send cancelled");
     port?.postMessage("send-cancelled");
   }
   pending = undefined;
@@ -313,7 +313,7 @@ chrome.tabs.onUpdated.addListener((tab, changes) => {
 chrome.windows.onFocusChanged.addListener(interrupt);
 
 function status(text, title) {
-  chrome.action.setBadgeText({ text });
+  chrome.action.setBadgeText({ text: text.slice(0, 3) });
   chrome.action.setTitle({
     title: `Dexter ${chrome.runtime.getManifest().version} — ${title}`,
   });
@@ -326,10 +326,15 @@ async function route(message) {
   if (message.automatic) automatic = message.automatic === "on";
   if (action === "speech" || action === "hold") return;
   if (action === "autoSend" && scheduled?.token !== message.token) return;
-  if (action === "autoOn") return status("AUTO", "Automatic sending enabled");
+  if (action === "autoOn") return status("AUT", "Automatic sending enabled");
   if (action === "autoOff") return status("ON", "Manual sending");
   if (action === "sleep") return status("ZZ", "Listening for wake phrase");
-  status(automatic ? "AUTO" : "ON", "Dexter listening");
+  status(
+    automatic ? "AUT" : "ON",
+    automatic
+      ? "Listening with automatic sending enabled"
+      : "Listening with manual sending",
+  );
   if (action === "wake") return;
   const current = generation;
   const win = await chrome.windows.getLastFocused();
@@ -381,10 +386,7 @@ async function route(message) {
   }
   if (action === "draft" && message.token) {
     pending = { tab: tabs[index].id, token: message.token };
-    status(
-      "WAIT",
-      "Sending after four seconds of silence. Speak to interrupt.",
-    );
+    status("4s", "Sending after four seconds of silence. Speak to interrupt.");
   }
 }
 

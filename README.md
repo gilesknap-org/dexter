@@ -51,6 +51,23 @@ The CPU runs both models. No model service or API key is needed.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
+### Toolbar badges
+
+Hover over the Dexter icon for the full status.
+
+| Badge | Meaning |
+| --- | --- |
+| `...` | Starting the microphone and model |
+| `ZZ` | Waiting for the wake phrase |
+| `ON` | Listening with manual sending |
+| `AUT` | Listening with automatic sending |
+| `4s` | Waiting for four seconds of silence before sending |
+| `BSY` | Waiting for T3 to finish |
+| `OK` | Clicked Send in T3 |
+| `TAB` | Switch to a supported web page |
+| `?` | Hover for the error message |
+| `OFF` | Listener disconnected |
+
 ### Spoken keyboard
 
 Say one shortcut at a time, optionally starting with “press” or “hit”.
@@ -79,21 +96,20 @@ commands leave the draft alone. Chrome internal pages cannot display the panel.
 ### Conversational sending (experimental)
 
 After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at
-least four words can trigger a WAIT badge even without final punctuation.
+least four words can trigger a `4s` badge even without final punctuation.
 The short reply “Yes, do that” also qualifies.
 Dexter checks for common unfinished endings, then waits for four seconds of
 quiet audio after transcription. Speech detection cancels the pending send.
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
 to submit explicitly. “Disable auto send” or “Disable automatic sending” returns to manual.
 The Chrome listener remembers your choice across sleep and restarts in
-~/.config/dexter/automatic-sending. AUTO indicates automatic sending is on.
-SENT means Dexter clicked the send button. Check T3 for delivery.
+~/.config/dexter/automatic-sending. `AUT` indicates automatic sending is on.
 Changing tabs or windows cancels a pending send. Only an unchanged Dexter draft
 with a normal Send or Submit message action can be sent. When T3 offers
-Queue or Steer, Dexter shows **BUSY** and checks the original tab once a
+Queue or Steer, Dexter shows **BSY** and checks the original tab once a
 second. Both “Send it” and automatic submission wait for the ordinary submit
 button. Keep the same thread and tab focused. Dexter never clicks Queue or
-Steer. **SENT** means the button was clicked, not that the agent acknowledged it.
+Steer. **OK** means the button was clicked, not that the agent acknowledged it.
 
 Say **“Wait”** or **“Cancel send”** to keep the draft without submitting it.
 New speech, draft edits, navigation, losing focus and stopping Dexter cancel
