@@ -1,14 +1,16 @@
 """Local speech pipeline. PipeWire streams 16 kHz mono PCM."""
 
+import asyncio
 import hashlib
 import subprocess
 import tarfile
 import tempfile
 import time
 import urllib.request
+from collections import deque
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 from typing import Any
 
 import numpy as np
@@ -47,6 +49,47 @@ def recognize(samples: Any, recognizer: Any) -> str:
     return str(stream.result.text).strip()
 
 
+class SpeechLead:
+    """Retain 300 ms before speech, bounded by the previous segment and mode."""
+
+    def __init__(self) -> None:
+        self.blocks: deque[Any] = deque(maxlen=1000)  # 32s covers VAD max + silence
+        self.total = self.used = 0
+
+    def feed(self, block: Any) -> None:
+        self.blocks.append(block)
+        self.total += len(block)
+
+    def segment(self, segment: Any) -> Any:
+        samples = np.asarray(segment.samples, dtype=np.float32)
+        start = segment.start
+        begin = max(self.used, start - 4800, 0)
+        self.used = start + len(samples)
+        if begin >= start or self.used > self.total:
+            return samples
+        # Read only blocks covering the prefix; reject unexpected detector offsets.
+        first = self.total - len(self.blocks) * 512
+        if first > begin:
+            return samples
+        i = (begin - first) // 512
+        j = (start - first) // 512
+        data = np.concatenate([self.blocks[k] for k in range(i, j + 1)])
+        offset = first + i * 512
+        check = min(32, len(samples), len(data) - (start - offset))
+        if check <= 0 or not np.array_equal(
+            data[start - offset : start - offset + check], samples[:check]
+        ):
+            return samples
+        return np.concatenate((data[begin - offset : start - offset], samples))
+
+
+def recognize_utterance(samples: Any, recognizer: Any) -> str:
+    """Give short utterances acoustic context without waiting for more audio."""
+    if len(samples) <= 2 * 16000:
+        samples = np.pad(np.asarray(samples, dtype=np.float32), (4000, 6400))
+    return recognize(samples, recognizer)
+
+
 def recognize_wake(
     samples: Any, recognizer: Any, matches: Callable[[str], bool]
 ) -> str:
@@ -65,8 +108,12 @@ def recognize_wake(
 class SilenceGate:
     """Require both real time and fresh quiet audio after transcription."""
 
-    def __init__(self, busy: Event | None = None) -> None:
+    def __init__(self, busy: Event | None = None, port: int = 0) -> None:
         self.busy = busy or Event()
+        self.port = port
+        self.sentence = ""
+        self.verdict = ""
+        self.context = ("", "")
         self.token = ""
         self.frames = 0
         self.start = 0.0
@@ -77,12 +124,14 @@ class SilenceGate:
         self.hold_next = False
         self.lock = Lock()
 
-    def arm(self, token: str, pending: str = "", original: str = "") -> None:
+    def arm(
+        self, token: str, pending: str = "", original: str = "", sentence: str = ""
+    ) -> None:
         with self.lock:
             self.pending = pending
             self.original = original
             self.interrupted = False
-            self.reset(token)
+            self.reset(token, sentence)
             self.deadline = self.start + 6 if pending else 0
 
     def clear_request(self) -> None:
@@ -113,7 +162,10 @@ class SilenceGate:
             ):
                 return False
             self.clear_request()
-            self.reset("")
+            self.reset(
+                message.get("token", ""),
+                message["text"] if message.get("sentence") else "",
+            )
             return True
 
     def continuation(self, action: dict[str, str]) -> dict[str, str]:
@@ -132,12 +184,46 @@ class SilenceGate:
                 }
             elif self.hold_next and action["action"] == "draft":
                 action.pop("token", None)
+                action.pop("sentence", None)
                 action["manual"] = "yes"
             self.hold_next = False
             self.clear_request()
             return action
 
-    def reset(self, token: str) -> None:
+    def check(self, token: str, prior: str) -> Thread | None:
+        """Chrome acknowledges only an inserted, unheld voice revision."""
+        from .sentence import judge
+
+        with self.lock:
+            if not token or token != self.token or self.verdict != "pending":
+                return None
+            self.verdict = "checking"
+            previous, context = self.context
+            text = self.sentence
+            if prior and prior == previous:
+                text = context + " " + text
+            text = text[-800:]
+            self.context = token, text
+
+        def evaluate() -> None:
+            try:
+                value = asyncio.run(judge(self.port, text))
+            except Exception:
+                value = "failed"
+            with self.lock:
+                if (
+                    self.token == token
+                    and time.monotonic() - self.start < AUTO_SEND_SECONDS
+                ):
+                    self.verdict = value
+
+        worker = Thread(target=evaluate, daemon=True)
+        worker.start()
+        return worker
+
+    def reset(self, token: str, sentence: str = "") -> None:
+        self.sentence = sentence
+        self.verdict = "pending" if sentence else ""
         self.token = token
         self.frames = 0
         self.start = time.monotonic()
@@ -169,6 +255,13 @@ class SilenceGate:
             and time.monotonic() - self.start >= AUTO_SEND_SECONDS
         ):
             token, self.token = self.token, ""
+            if self.verdict and self.verdict != "done":
+                reason = "unfinished" if self.verdict == "wait" else "unavailable"
+                return {"action": "sentenceWait", "token": token, "reason": reason}
+            if self.verdict == "done":
+                # Keep watching speech until Chrome acknowledges send or cancellation.
+                self.busy.set()
+                return {"action": "autoSend", "token": token, "checked": "yes"}
             return {"action": "autoSend", "token": token}
         return None
 
@@ -198,6 +291,7 @@ def listen(
     config.provider = "cpu"
     config.silero_vad.model = str(CACHE / "silero_vad.onnx")
     config.silero_vad.min_silence_duration = 0.85
+    config.silero_vad.min_speech_duration = 0.12
     config.silero_vad.max_speech_duration = 28
     normal = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
     config.silero_vad.threshold = 0.32
@@ -205,6 +299,7 @@ def listen(
     config.silero_vad.min_silence_duration = 0.45
     wake = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
     vad = wake if asleep() else normal
+    lead = SpeechLead()
     cmd = ["pw-record", "--rate=16000", "--channels=1", "--format=s16", "--raw", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
         assert proc.stdout
@@ -219,9 +314,10 @@ def listen(
                 if detector is not vad:
                     vad = detector
                     vad.reset()
-                vad.accept_waveform(
-                    np.frombuffer(block, dtype="<i2").astype("float32") / 32768
-                )
+                    lead = SpeechLead()
+                audio = np.frombuffer(block, dtype="<i2").astype("float32") / 32768
+                lead.feed(audio)
+                vad.accept_waveform(audio)
                 if (
                     gate
                     and notify
@@ -231,12 +327,13 @@ def listen(
                     if event:
                         notify(event)
                 while not vad.empty():
+                    samples = lead.segment(vad.front)
                     if vad is wake and matches_wake:
-                        text = recognize_wake(
-                            vad.front.samples, recognizer, matches_wake
-                        )
+                        text = recognize_wake(samples, recognizer, matches_wake)
                     else:
-                        text = recognize(vad.front.samples, recognizer)
+                        text = recognize_utterance(samples, recognizer)
+                        if not text and notify:
+                            notify({"action": "unheard"})
                     vad.pop()
                     if text:
                         yield text

@@ -3,34 +3,73 @@ function execute({
   action,
   text,
   token,
+  sentence,
+  checked,
   option,
+  filterFile,
+  filterSlug,
   retryId,
+  destination,
+  discardId,
   request,
   label: promptLabel,
   shortcut,
   chime,
   id,
   choices,
+  pickerNumber,
+  options,
   choice,
   recent,
   routing,
   manual,
+  fallback,
+  automatic: mode,
 }) {
+  function feedback(message, warning = false) {
+    if (!document.hasFocus() || !document.body?.append || !document.createElement) return;
+    const local = location.origin === "http://127.0.0.1:3773";
+    if (!local && !warning) return;
+    // Never expose raw exceptions, speech or T3 context to another site.
+    if (!local && action !== "warning" && action !== "unheard" &&
+        !["Say show links first", "Text field active", "Open local T3 first",
+          "Open a local T3 composer", "Say Close help before dictating or using page controls"].includes(message))
+      message = "Dexter couldn’t do that here. Check the active tab and try again.";
+    globalThis.dexterFeedback?.remove();
+    const box = document.createElement("div");
+    box.setAttribute("role","status");
+    box.style.cssText = "position:fixed;bottom:18%;left:50%;transform:translateX(-50%);max-width:75%;padding:13px 20px;border-radius:14px;box-shadow:0 6px 24px #0003;color:white;font:16px/1.5 system-ui;z-index:2147483647;pointer-events:none;background:"+(warning?"#703224":"#123c49");
+    box.textContent = message;
+    const help = globalThis.dexterHelp?.dialog;
+    (help?.open && help.append ? help : document.body).append(box);
+    globalThis.dexterFeedback=box;
+    setTimeout(()=>box.remove(),warning?5500:3000);
+  }
   try {
+    // Displaying a warning must never disturb a draft, picker or confirmation.
+    if (action === "warning") {
+      feedback(text, true);
+      return;
+    }
+    if (action === "unheard") {
+      feedback("I didn’t catch that. Please repeat.",true);
+      return;
+    }
     globalThis.dexterTab?.cancel();
     const active = globalThis.dexterPrompt;
+    if (action === "cancel" && active) {
+      active.close();
+      return;
+    }
     if (action === "dismiss" || action === "verify") {
       if (!active || active.request !== request) return false;
       const valid = action === "verify" && active.valid();
       active.close();
       return valid && document.hasFocus() && location.href === active.url;
     }
-    if (!document.hasFocus()) throw Error("Focus Chrome first");
-    const notice = globalThis.dexterNotice;
-    globalThis.dexterNotice = null;
-    notice?.box.remove();
-    if (choice && (notice?.request !== choice || notice.url !== location.href))
-      throw Error("Repeat thread request");
+    if (action === "cancel" && (!document.hasFocus() ||
+        (destination && destination !== location.href))) return;
+    if (action !== "checkMenu" && !document.hasFocus()) throw Error("Focus Chrome first");
     const help = globalThis.dexterHelp;
     const t3 =
       location.origin === "http://127.0.0.1:3773" &&
@@ -39,6 +78,297 @@ function execute({
     const editor = form?.querySelector('[contenteditable="true"], textarea');
     const raw = () => editor.value ?? editor.innerText;
     const read = () => raw().trim();
+    let previous = globalThis.dexterDraft;
+    function track(draft) {
+      globalThis.dexterDraft = draft;
+      if (!draft) return;
+      draft.entry = entryKey();
+      draft.form = form;
+      draft.raw = raw();
+      if (draft.sentenceId) editor.addEventListener("blur", () => {
+        if (globalThis.dexterDraft !== draft) return;
+        const lostFocus = draft.retryId || draft.token;
+        delete draft.token;
+        delete draft.retryId;
+        if (lostFocus) chrome.runtime.sendMessage?.({lostFocus}).catch(() => {});
+      }, {once:true});
+      editor.addEventListener("input", () => {
+        if (globalThis.dexterDraft !== draft) return;
+        const edited = draft.discardId || draft.retryId || draft.token;
+        draft.edited = true;
+        delete draft.token;
+        delete draft.retryId;
+        delete draft.discardId;
+        if (edited) chrome.runtime.sendMessage?.({edited}).then(shown => {
+          if (shown) draft.holdShown = true;
+        }).catch(() => {});
+      }, {once:true});
+    }
+    const ownsDraft = () =>
+      previous &&
+      previous.url === location.href &&
+      previous.editor === editor &&
+      previous.form === form &&
+      previous.entry === entryKey() &&
+      !previous.edited && previous.raw === raw() &&
+      previous.text === read();
+    function heldFeedback(reason, continuing) {
+      const draft = globalThis.dexterDraft;
+      draft.holdShown = true;
+      if (continuing && previous?.holdShown) return;
+      feedback(reason + " Draft held. Say “Send it” to send." +
+        (mode === "on" ? " Auto-send stays on for new drafts." : " Manual sending is on."), true);
+    }
+    const press = (key, code, modifiers = {}) => {
+      for (const type of ["keydown", "keyup"]) {
+        (document.activeElement || document.body).dispatchEvent(
+          new KeyboardEvent(type, {
+            key,
+            code,
+            bubbles: true,
+            cancelable: true,
+            ...modifiers,
+          }),
+        );
+      }
+    };
+    function resolveSkill() {
+      const picker = form.querySelector("[data-chat-provider-model-picker]");
+      const model =
+        picker?.getAttribute("aria-label") || picker?.innerText || "";
+      const claude = /\bclaude|\bopus\b|\bsonnet\b|\bhaiku\b/i.test(model);
+      const codex = /\bcodex|\bgpt|\bo[134]\b/i.test(model);
+      if (claude === codex) throw Error("Say dollar skill or slash skill");
+      return (claude ? "/" : "$") + text;
+    }
+    // T3 portals the drawer outside the form, including while results load.
+    const drawer =
+      t3 &&
+      document.querySelector('[data-composer-command-drawer="true"]');
+    const visible = drawer && drawer.checkVisibility();
+    // T3 can unmount the drawer between searches or when there are no matches.
+    const owned = t3 && globalThis.dexterQuery;
+    const choosing = visible || !!owned;
+    if (action === "checkMenu" && !document.hasFocus()) return { choosing };
+    const entryKey = () => globalThis.navigation?.currentEntry?.key;
+    function forgetQuery() {
+      globalThis.dexterQuery?.controller.abort();
+      globalThis.dexterQuery = null;
+    }
+    // ProseMirror represents an empty paragraph with a placeholder BR.
+    // innerText can include its extra newline, which disappears on insertion.
+    // Keep actual paragraph boundaries and any user-entered spaces.
+    const withoutMarkers = value => value.replace(/[\u200b\ufeff]/g, "");
+    function queryValue() {
+      if (editor.matches("textarea")) return raw();
+      const value = withoutMarkers(raw());
+      let last = editor;
+      while (last.lastChild) last = last.lastChild;
+      return last.nodeName === "BR" && last.classList.contains("ProseMirror-trailingBreak")
+        ? value.replace(/\n$/, "") : value;
+    }
+    function decoration(n) {
+      return (n.nodeType === 3 && !withoutMarkers(n.data)) ||
+        (n.nodeName === "BR" && n.classList.contains("ProseMirror-trailingBreak"));
+    }
+    // Re-resolve only the final editable suffix. ProseMirror may replace its
+    // text node or leave the caret at the containing paragraph boundary.
+    function querySpan(suffix) {
+      if (editor.matches("textarea")) {
+        if (editor.selectionStart === raw().length && editor.selectionEnd === raw().length)
+          return { node: editor };
+        return;
+      }
+      const sel = getSelection();
+      const anchor = sel?.anchorNode;
+      if (!anchor || !sel.isCollapsed || !editor.contains(anchor)) return;
+      if (anchor.nodeType === 3) {
+        if (withoutMarkers(anchor.data.slice(sel.anchorOffset))) return;
+      } else if (anchor.nodeType !== 1 ||
+          !Array.from(anchor.childNodes).slice(sel.anchorOffset).every(decoration)) return;
+      for (let n = anchor; n !== editor; n = n.parentNode)
+        for (let next = n.nextSibling; next; next = next.nextSibling)
+          if (!decoration(next)) return;
+
+      let node = editor;
+      while (node?.nodeType === 1) {
+        if (node.getAttribute("contenteditable") === "false") return;
+        node = node.lastChild;
+        while (node && decoration(node)) node = node.previousSibling;
+      }
+      if (node?.nodeType !== 3 || !editor.contains(node)) return;
+      const end = node.data.replace(/[\u200b\ufeff]+$/, "").length;
+      const start = end - suffix.length;
+      if (start < 0 || node.data.slice(start, end) !== suffix) return;
+      return {node, start, end};
+    }
+    function rememberQuery(query, before, original) {
+      forgetQuery();
+      // Record the proven insertion even if selection hasn't settled yet.
+      // Never infer ownership from an already visible drawer.
+      const controller = new AbortController();
+      globalThis.dexterQuery = {
+        editor, form, query, before, original, draft: globalThis.dexterDraft, value: queryValue(), url: location.href, entry: entryKey(), controller,
+      };
+      for (const event of ["beforeinput", "input", "blur"])
+        editor.addEventListener(event, forgetQuery, { signal: controller.signal });
+      editor.addEventListener("keydown", event => {
+        if (event.isTrusted && ["Escape", "Enter", "Tab"].includes(event.key)) forgetQuery();
+      }, { signal: controller.signal });
+    }
+    function currentQuery(q) {
+      return q && q.editor === editor && q.form === form && q.url === location.href &&
+        q.entry === entryKey() && q.value === queryValue() &&
+        q.draft === previous && previous && !previous.edited &&
+        querySpan(q.value.slice(q.before.length));
+    }
+    function refilter(cancel = false) {
+      const q = globalThis.dexterQuery;
+      const span = currentQuery(q);
+      if (!span) throw Error("Query changed. Say Cancel, then start a new search.");
+      const prefix = q.query[0];
+      const replacement = cancel ? "" : action === "skill" ? resolveSkill() :
+        action === "composer" ? text : prefix + (prefix === "@" ? filterFile : filterSlug);
+      if (!cancel && (replacement[0] !== prefix || !/^[@/$][a-z0-9._/-]*$/i.test(replacement)))
+        throw Error("Say Cancel before changing the suggestion type.");
+      if (replacement === q.query) return;
+      // Remove the separator Dexter inserted only when restoring the original.
+      const start = cancel ? q.before.length : q.value.length - q.query.length;
+      const expected = q.value.slice(0, start) + replacement;
+      forgetQuery();
+      if (span.node === editor) editor.setSelectionRange(start, q.value.length);
+      else {
+        const range = document.createRange();
+        range.setStart(span.node, span.end - (q.value.length - start));
+        range.setEnd(span.node, span.end);
+        const sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      globalThis.dexterDraft = null;
+      document.execCommand(cancel ? "delete" : "insertText", false, replacement);
+      if (queryValue() !== expected || document.activeElement !== editor ||
+          location.href !== q.url || entryKey() !== q.entry)
+        throw Error("Check the composer before continuing.");
+      if (cancel) {
+        track(q.original);
+        return;
+      }
+      track({ editor, url: q.url, text: read(), sentenceId: previous.sentenceId, manual: previous.manual, mixed: previous.mixed, reason: previous.reason, holdShown: previous.holdShown });
+      rememberQuery(replacement, q.before, q.original);
+    }
+    if (!t3) forgetQuery();
+    if (choosing && !(action === "cancel" && document.activeElement !== editor && globalThis.dexterHints)) {
+      if (
+        !editor ||
+        document.activeElement !== editor ||
+        !editor.checkVisibility() ||
+        document.querySelector("dialog[open], [aria-modal=true]")
+      )
+        throw Error("Focus the T3 composer first");
+      const list = editor.getAttribute("aria-controls");
+      if (visible && list && !drawer.contains(document.getElementById(list)))
+        throw Error("Suggestions belong to another composer");
+      if (!routing && (action === "cancel" || (action === "keyChord" && text === "key:ESC"))) {
+        if (currentQuery(owned)) refilter(true);
+        else forgetQuery();
+        if (visible) press("Escape", "Escape");
+        return;
+      }
+      if (owned && !currentQuery(owned)) {
+        forgetQuery();
+        throw Error("Query changed. Check the composer before continuing.");
+      }
+      const terms = typeof filterFile === "string" && typeof filterSlug === "string";
+      if ((!routing && (action === "composer" || action === "skill")) ||
+          (terms && (action === "inspect" || (action === "draft" && !routing)))) {
+        if (!owned) throw Error("Start a voice search with At file or Slash.");
+        refilter();
+        return { choosing: true };
+      }
+      if (action === "draft" && !routing) option ||= pickerNumber;
+      if (routing || (action !== "tabKey" && !(action === "draft" && option))) {
+        const guidance = "Suggestions open. Say Next, Previous, Select, a number, Filter or Cancel.";
+        if (action === "autoSend" || action === "send") throw Error(guidance);
+        feedback(guidance, true);
+        return { choosing: true };
+      }
+      if (!visible) throw Error("No suggestions yet. Say a new filter, Clear or Cancel.");
+      if (drawer.getAttribute?.("aria-busy") === "true" || drawer.querySelector?.('[aria-busy="true"]'))
+        throw Error("Suggestions are loading. Try again or say Cancel.");
+      const rows = [
+        ...drawer.querySelectorAll("[data-composer-item-id]"),
+      ].filter((row) => row.checkVisibility());
+      if (!rows.length) throw Error("No composer suggestions");
+      if (option === "next" || option === "previous") {
+        const key = option === "next" ? "ArrowDown" : "ArrowUp";
+        press(key, key);
+        return;
+      }
+      const row = option && option !== "highlighted"
+        ? rows[Number(option) - 1]
+        : rows.find((item) => item.getAttribute("aria-selected") === "true");
+      if (!row || row.disabled || row.getAttribute("aria-disabled") === "true") throw Error("No matching composer suggestion");
+      const before = raw();
+      const alreadyHeld = ownsDraft() && previous.manual;
+      const mixed = !ownsDraft() || previous.mixed;
+      const sentenceId = mixed ? undefined : previous.sentenceId;
+      const reason = mixed ? "Keyboard edits detected." : previous?.reason;
+      const url = location.href;
+      globalThis.dexterDraft = null;
+      forgetQuery();
+      row.click();
+      // T3 renders mentions asynchronously. Never adopt unrelated later edits.
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      globalThis.dexterTab = { cancel };
+      for (const event of ["blur", "keydown", "beforeinput"])
+        editor.addEventListener(event, cancel, { signal: controller.signal });
+      const capture = (remaining) => {
+        if (
+          controller.signal.aborted ||
+          !document.hasFocus() ||
+          document.activeElement !== editor ||
+          location.href !== url
+        )
+          return cancel();
+        if (raw() !== before && read()) {
+          track({ editor, url, text: read(), sentenceId, mixed, reason, manual: mixed || alreadyHeld });
+          if (mixed) heldFeedback(reason, alreadyHeld);
+        } else if (remaining) {
+          return setTimeout(() => capture(remaining - 1), 25);
+        }
+        cancel();
+      };
+      capture(20);
+      return;
+    }
+    if (action === "checkMenu") return { choosing: false };
+    if (action === "unknown") throw Error("Repeat hint using phonetic letters");
+    const notice = globalThis.dexterNotice;
+    if (action === "draft" && pickerNumber && notice?.request &&
+        notice.box.isConnected && Date.now() < notice.expires &&
+        notice.url === location.href && notice.entry === globalThis.navigation?.currentEntry?.key &&
+        !document.querySelector("dialog[open], [aria-modal=true]")) {
+      const picked = Number(pickerNumber);
+      if (!Number.isInteger(picked) || picked < 1 || picked > notice.count)
+        throw Error("Choose a number shown in the list.");
+      // Keep the notice until the native host rechecks this request and its row.
+      return {picked, request: notice.request};
+    }
+    globalThis.dexterNotice = null;
+    notice?.box.remove();
+    if (action === "cancel" && notice?.request) return;
+    if (choice) {
+      if (!notice?.request) throw Error("Repeat thread request: no numbered list here");
+      if (notice.request !== choice) throw Error("New request detected. Ask for the thread again.");
+      if (notice.url !== location.href) throw Error("Conversation changed. Ask again here.");
+      if (Date.now() >= notice.expires) throw Error("List expired. Ask for the thread again.");
+    }
+    if (action === "sendHint") {
+      feedback("Heard “send”. Say “Send it” or “Send prompt”. Draft unchanged.", true);
+      return;
+    }
     const enabled = (node) =>
       node.checkVisibility() &&
       !node.disabled &&
@@ -223,7 +553,7 @@ function execute({
         }
       }
     }
-    if (action === "closeHelp") {
+    if (action === "closeHelp" || (action === "cancel" && help?.dialog.open)) {
       help?.dialog.close();
       return;
     }
@@ -425,29 +755,6 @@ function execute({
       }
       return true;
     }
-    const previous = globalThis.dexterDraft;
-    // A keyboard edit invalidates ownership, but must not lift a hold.
-    const heldBefore = () =>
-      !!(manual || (previous?.manual && previous.url === location.href &&
-        previous.editor === editor && editor && read()));
-    const ownsDraft = () =>
-      previous &&
-      previous.url === location.href &&
-      previous.editor === editor &&
-      previous.text === read();
-    const press = (key, code, modifiers = {}) => {
-      for (const type of ["keydown", "keyup"]) {
-        (document.activeElement || document.body).dispatchEvent(
-          new KeyboardEvent(type, {
-            key,
-            code,
-            bubbles: true,
-            cancelable: true,
-            ...modifiers,
-          }),
-        );
-      }
-    };
     if (action === "acceptSelection") {
       const target = document.activeElement;
       if (!t3 || !target?.checkVisibility() || target.disabled)
@@ -499,70 +806,6 @@ function execute({
     }
     // Keep the caret in the composer so T3 can accept a completion.
     if (action === "keyChord") return text;
-    // T3 portals the drawer outside the form, including while results load.
-    const drawer =
-      t3 &&
-      editor &&
-      document.querySelector('[data-composer-command-drawer="true"]');
-    const choosing = drawer && drawer.checkVisibility();
-    const cancelMenu = action === "cancel" && document.activeElement === editor;
-    if (choosing && (option || action === "tabKey" || cancelMenu)) {
-      if (
-        document.activeElement !== editor ||
-        !editor.checkVisibility() ||
-        document.querySelector("dialog[open], [aria-modal=true]")
-      )
-        throw Error("Focus the T3 composer first");
-      const list = editor.getAttribute("aria-controls");
-      if (list && !drawer.contains(document.getElementById(list)))
-        throw Error("Suggestions belong to another composer");
-      if (action === "cancel") {
-        press("Escape", "Escape");
-        return;
-      }
-      const rows = [
-        ...drawer.querySelectorAll("[data-composer-item-id]"),
-      ].filter((row) => row.checkVisibility());
-      if (!rows.length) throw Error("No composer suggestions");
-      if (option === "next" || option === "previous") {
-        const key = option === "next" ? "ArrowDown" : "ArrowUp";
-        press(key, key);
-        return;
-      }
-      const row = option
-        ? rows[Number(option) - 1]
-        : rows.find((item) => item.getAttribute("aria-selected") === "true");
-      if (!row) throw Error("No matching composer suggestion");
-      const before = raw();
-      const url = location.href;
-      const held = heldBefore();
-      // Keep the hold even if capture times out, without claiming the text.
-      globalThis.dexterDraft = held ? { editor, url, manual: true } : null;
-      row.click();
-      // T3 renders mentions asynchronously. Never adopt unrelated later edits.
-      const controller = new AbortController();
-      const cancel = () => controller.abort();
-      globalThis.dexterTab = { cancel };
-      for (const event of ["blur", "keydown", "beforeinput"])
-        editor.addEventListener(event, cancel, { signal: controller.signal });
-      const capture = (remaining) => {
-        if (
-          controller.signal.aborted ||
-          !document.hasFocus() ||
-          document.activeElement !== editor ||
-          location.href !== url
-        )
-          return cancel();
-        if (raw() !== before && read()) {
-          globalThis.dexterDraft = { editor, url, text: read(), manual: held };
-        } else if (remaining) {
-          return setTimeout(() => capture(remaining - 1), 25);
-        }
-        cancel();
-      };
-      capture(20);
-      return;
-    }
     if (action === "enterKey") return "\r";
     if (action === "tabKey") {
       if (
@@ -578,7 +821,12 @@ function execute({
       // changed composer when T3 handled Tab and retained focus.
       const url = location.href;
       const before = read();
-      const held = heldBefore();
+      const alreadyHeld = ownsDraft() && previous.manual;
+      // Qwen only checked dictated text, not the completion inserted by T3.
+      const sentenceId = ownsDraft() ? previous.sentenceId : undefined;
+      const held = manual || sentenceId || (before && (!ownsDraft() || alreadyHeld || previous.mixed));
+      const reason = fallback || (alreadyHeld && previous.reason) ||
+        (sentenceId ? "Review the Tab completion." : "Keyboard edits detected.");
       const controller = new AbortController();
       const { signal } = controller;
       const cancel = () => controller.abort();
@@ -610,7 +858,9 @@ function execute({
                 return cancel();
               const text = read();
               if (!text || text === before) return setTimeout(capture, 25);
-              globalThis.dexterDraft = { editor, url, text, manual: held, token: held ? undefined : token };
+              track({ editor, url, text, sentenceId, token: held ? undefined : token, manual: !!held,
+                mixed: !!held, reason: held ? reason : undefined });
+              if (held) heldFeedback(reason, alreadyHeld);
               resolve(true);
               cancel();
             };
@@ -620,7 +870,7 @@ function execute({
         );
       });
       globalThis.dexterTab = { done, cancel };
-      return { tab: true, manual: held };
+      return { tab: true, manual: !!held, reason };
     }
     if (action === "hints") {
       document.activeElement?.blur();
@@ -628,23 +878,23 @@ function execute({
       globalThis.dexterHints = { url: location.href, time: Date.now() };
       return "f";
     }
-    // Vimium gets first refusal while its hint session is live. Otherwise
-    // Cancel uses the same ownership checks as an explicit discard.
-    if (action === "cancel") {
-      const hints = globalThis.dexterHints;
-      if (hints?.url !== location.href || Date.now() - hints.time > 15000)
-        action = "discard";
-    }
     if (action === "click" || action === "cancel") {
       const hints = globalThis.dexterHints;
       globalThis.dexterHints = null;
-      if (hints?.url !== location.href || Date.now() - hints.time > 15000)
-        throw Error("Say show links first");
-      if (
-        document.activeElement.matches("input,textarea,[contenteditable=true]")
-      )
-        throw Error("Text field active");
-      return action === "cancel" ? "!" : text;
+      if (hints?.url === location.href && Date.now() - hints.time <= 15000) {
+        if (document.activeElement?.matches("input,textarea,[contenteditable=true]")) {
+          if (action === "cancel") return;
+          throw Error("Text field active");
+        }
+        return action === "cancel" ? "!" : text;
+      }
+      if (action === "click") throw Error("Say show links first");
+      // All higher-priority interactions have returned. Reuse the complete
+      // discard path, including destination checks and edited-draft consent.
+      if (!t3 || !editor || document.activeElement !== editor ||
+          !editor.checkVisibility() || !read() ||
+          document.querySelector("dialog[open], [aria-modal=true]")) return;
+      action = "discard";
     }
     // Resolve the focused editing surface before applying T3's composer
     // and modal checks. Never move focus to recover from a failed insertion.
@@ -723,11 +973,64 @@ function execute({
       box.setAttribute("role", "status");
       box.style.cssText =
         "position:fixed;bottom:15%;left:15%;right:15%;z-index:2147483647;background:#132338;color:white;padding:16px;border-radius:12px;font:16px/1.5 system-ui;pointer-events:none;overflow-wrap:anywhere";
-      box.textContent = text.slice(0, 1200);
+      let count = 0;
+      if (choices === "yes" && options) {
+        const list = JSON.parse(options);
+        count = list.length;
+        box.style.cssText = "position:fixed;z-index:2147483647;top:14%;left:50%;transform:translateX(-50%);width:min(560px,90vw);max-height:68vh;overflow:auto;border-radius:20px;box-shadow:0 20px 75px #00102060";
+        const root = box.attachShadow({mode:"closed"});
+        const style = document.createElement("style");
+        style.textContent = `
+          section{background:#122238;color:#f3f8ff;padding:22px;font:16px/1.4 system-ui;border:1px solid #415773;border-radius:20px}
+          header,footer,button{display:flex;align-items:center;gap:14px}
+          header,footer{justify-content:space-between}
+          header{font-size:21px;font-weight:650;margin-bottom:16px}
+          small,footer{display:block;color:#b8cce1;font-size:14px}
+          footer{display:flex;margin-top:16px}
+          button{width:100%;text-align:left;background:#213750;border:1px solid #405875;color:white;padding:12px;border-radius:12px;font:600 17px/1.35 system-ui;margin:8px 0;cursor:pointer;overflow-wrap:anywhere}
+          button:hover,button:focus-visible{background:#2e4a66;outline:2px solid #7ce6cd}
+          b{display:grid;place-items:center;background:#93f1d4;color:#102d3a;min-width:32px;height:32px;border-radius:9px}
+          header button{width:auto;margin:0;padding:6px 12px;font-size:14px}
+        `;
+        root.append(style);
+        const add=(parent,tag,content="")=>{
+          const el=document.createElement(tag); el.textContent=content; parent.append(el);return el;
+        };
+        const section=add(root,"section");
+        const head=add(section,"header",list.length===1?"Switch to this thread?":"Choose a thread");
+        const close=()=>{if(globalThis.dexterNotice?.box===box) globalThis.dexterNotice=null;box.remove()};
+        add(head,"button","Cancel").onclick=e=>{if(e.isTrusted)close()};
+        for (const [i,[title,project]] of list.entries()) {
+          const button=add(section,"button");
+          add(button,"b",String(i+1));
+          const label=add(button,"span",title);
+          if(project) add(label,"small",project);
+          button.onclick=e=>{
+            const current=globalThis.dexterNotice;
+            if(!e.isTrusted || current?.box!==box || current.url!==location.href ||
+               !document.hasFocus() || Date.now()>=current.expires) return;
+            chrome.runtime.sendMessage({picked:i+1,request}).catch(close);
+          };
+        }
+        const foot=add(section,"footer","Say “one”, “two”, etc. or “Cancel”.");
+        const timer=add(foot,"span","30s");
+        const tick=()=>{
+          if(!box.isConnected)return;
+          const left=Math.ceil((globalThis.dexterNotice?.expires-Date.now())/1000);
+          if(!(left>0))return close();
+          timer.textContent=left+"s";setTimeout(tick,500);
+        };
+        setTimeout(tick,500);
+      } else {
+        if (choices === "yes") box.style.whiteSpace = "pre-line";
+        box.textContent = text.slice(0, 1200);
+      }
       document.body.append(box);
       globalThis.dexterNotice = {
         box,
         request: choices === "yes" ? request : null,
+        count, entry: globalThis.navigation?.currentEntry?.key,
+        expires: Date.now()+30000,
         url: location.href,
       };
       setTimeout(() => box.remove(), 30000);
@@ -755,8 +1058,10 @@ function execute({
       return;
     }
     function releaseDraft() {
-      // T3 owns the per-thread content. Only forget Dexter's send permission.
-      globalThis.dexterDraft = null;
+      // While T3 transitions, don't adopt the departing draft as keyboard input.
+      globalThis.dexterDraft = editor && {
+        released: true, editor, url: location.href, entry: entryKey(), raw: raw(),
+      };
     }
     if (action === "newThread") {
       const button = control(
@@ -782,21 +1087,12 @@ function execute({
       else press("[", "BracketLeft", { ctrlKey: true, shiftKey: true });
       return;
     }
-    if (action === "skill") {
-      const picker = form.querySelector("[data-chat-provider-model-picker]");
-      const model =
-        picker?.getAttribute("aria-label") || picker?.innerText || "";
-      const claude = /\bclaude|\bopus\b|\bsonnet\b|\bhaiku\b/i.test(model);
-      const codex = /\bcodex|\bgpt|\bo[134]\b/i.test(model);
-      if (claude === codex) throw Error("Say dollar skill or slash skill");
-      text = (claude ? "/" : "$") + text;
-    }
+    if (action === "skill") text = resolveSkill();
     if (["draft", "composer", "skill"].includes(action)) {
-      const held = !!routing || heldBefore();
+      const ownsExisting = read() && ownsDraft();
       editor.focus();
       if (document.activeElement !== editor) throw Error("Cannot focus draft");
-      if (choosing) token = undefined;
-      const before = raw();
+      const before = action === "draft" ? raw() : queryValue();
       if (editor.matches("textarea"))
         editor.setSelectionRange(before.length, before.length);
       else {
@@ -808,37 +1104,78 @@ function execute({
       }
       const addition = (/\S$/.test(before) ? " " : "") + text;
       const expected = (before + addition).trim();
+      // The insertion fires input synchronously. Retire the old edit listener first.
+      globalThis.dexterDraft = null;
       document.execCommand("insertText", false, addition);
-      if (read() !== expected) throw Error("Check draft");
-      globalThis.dexterDraft = {
-        manual: held,
-        editor,
-        url: location.href,
-        text: expected,
-        token: held ? undefined : token,
-      };
-      if (choosing) return { choosing: true };
-      return { drafted: true, manual: held };
+      if (action === "draft" ? read() !== expected : queryValue() !== before + addition)
+        throw Error("Check draft");
+      const mixed = !!(before.trim() && (!ownsExisting || previous.mixed));
+      const checking = sentence === "yes" && token && mode === "on" && !fallback;
+      const held = !!(mixed || (routing && !checking) || (sentence && !checking) ||
+        manual || (ownsExisting && previous.manual));
+      const prior = ownsExisting ? previous.sentenceId : undefined;
+      const reason = fallback || (mixed ? "Keyboard edits detected." :
+        (ownsExisting && previous.reason) || "This sounded like a possible command.");
+      track({ manual: held, mixed, reason: held ? reason : undefined,
+        // Menu changes retain only the context ID, never the old send token.
+        sentenceId: checking && !held ? token : prior,
+        editor, url: location.href, text: expected, token: held ? undefined : token });
+      if (action !== "draft")
+        rememberQuery(text, before, ownsExisting
+          ? { editor, url: location.href, text: previous.text, sentenceId: prior, manual: previous.manual,
+              mixed: previous.mixed, reason: previous.reason, holdShown: previous.holdShown }
+          : null);
+      if (held) heldFeedback(reason, before.trim() && previous?.editor === editor &&
+        previous.url === location.href && previous.entry === entryKey() && !previous.sent);
+      return { drafted: action === "draft", manual: held, reason, prior };
     }
-    if (!ownsDraft()) throw Error("No matching Dexter draft");
-    if (
-      retryId &&
-      (previous.retryId !== retryId ||
-        previous.entry !== globalThis.navigation?.currentEntry?.key)
-    )
-      throw Error("Draft changed while waiting");
-    if (action === "discard") {
-      editor.focus();
-      if (document.activeElement !== editor) throw Error("Cannot select draft");
+    if (active || document.activeElement !== editor ||
+        (destination && location.href !== destination) ||
+        (document.querySelectorAll?.("[data-chat-composer-form]")?.length > 1))
+      throw Error("Focus the intended T3 composer first.");
+    if (!read()) throw Error("No matching nonempty draft. Dictate or type a message first.");
+    const explicit = action === "send" && !retryId && !routing;
+    if (explicit || action === "discard") {
+      if (previous?.released) {
+        globalThis.dexterDraft = null;
+        if (previous.editor === editor && previous.url === location.href &&
+            previous.entry === entryKey() && previous.raw === raw())
+          throw Error("No matching Dexter draft after navigation. Check the composer and repeat.");
+        previous = null;
+      }
+      if (!ownsDraft()) {
+        if (previous && (previous.url !== location.href || previous.entry !== entryKey() ||
+            previous.editor !== editor || previous.form !== form)) {
+          globalThis.dexterDraft = null;
+          throw Error("Composer changed. Check the draft and repeat.");
+        }
+        track({editor, url: location.href, text: read(), manual: true, mixed: true});
+        previous = globalThis.dexterDraft;
+      }
+    }
+    if (!ownsDraft() || previous.sent) throw Error("Draft changed or already sent.");
+    if (retryId && previous.retryId !== retryId) throw Error("Draft changed while waiting");
+    if (action === "discard" || action === "confirmDiscard") {
+      if (action === "discard" && previous.mixed) {
+        previous.discardId = crypto.randomUUID();
+        previous.deadline = Date.now() + 10000;
+        feedback("Discard keyboard edits? Say “Confirm discard” within ten seconds or “Cancel”.", true);
+        return {discardId: previous.discardId};
+      }
+      if (action === "confirmDiscard" && (!discardId || previous.discardId !== discardId ||
+          Date.now() >= previous.deadline)) throw Error("Discard expired. Draft kept.");
+      delete previous.discardId;
       if (editor.matches("textarea")) editor.select();
       else getSelection().selectAllChildren(editor);
+      if (!ownsDraft() || document.activeElement !== editor) throw Error("Draft changed.");
       document.execCommand("delete");
+      if (read()) throw Error("Could not clear draft.");
+      feedback("Draft discarded.");
     } else if (action === "send" || action === "autoSend") {
-      if (
-        action === "autoSend" &&
-        (choosing || !token || previous.token !== token)
-      )
-        throw Error("Draft changed");
+      if (routing || (action === "autoSend" &&
+          (previous.manual || previous.mixed || !token || previous.token !== token ||
+           (previous.sentenceId && checked !== "yes"))))
+        throw Error("Draft changed. Review it and say “Send it”.");
 
       const buttons = [...form.querySelectorAll("button")].filter((b) =>
         b.checkVisibility(),
@@ -857,30 +1194,41 @@ function execute({
         send.getAttribute("aria-busy") !== "true";
       if (busy || (retryId && send && !enabled)) {
         if (!retryId) {
+          feedback("T3 is busy. I’ll send when it finishes. Say “Wait” to cancel.");
+          delete previous.discardId;
           previous.retryId = crypto.randomUUID();
-          // Even editing and then restoring identical text cancels this request.
-          const invalidate = () => {
-            delete previous.retryId;
-          };
-          editor.addEventListener("input", invalidate, { once: true });
-          previous.entry = globalThis.navigation?.currentEntry?.key;
         }
         return { busy: previous.retryId };
       }
       if (!enabled) throw Error("No enabled Send or Submit message button.");
-      globalThis.dexterDraft = null;
+      if (!ownsDraft() || !document.hasFocus() || document.activeElement !== editor ||
+          document.querySelector("[data-chat-composer-form]") !== form)
+        throw Error("Composer changed. Check the draft.");
+      previous.sent = true;
+      delete previous.retryId;
+      delete previous.token;
       send.click();
+      feedback("Clicked Send in T3.");
       return { clicked: true };
     }
     globalThis.dexterDraft = null;
   } catch (error) {
+    if (action === "send" || action === "autoSend") {
+      feedback("Not sent. " + error.message, true);
+    } else {
+      feedback(error.name === "Error" ? error.message : "Dexter couldn’t complete that command. Try again.", true);
+    }
     return { failure: error.message };
   }
 }
 
 let port;
 let pending;
+// Track the last scheduled revision even after dispatch consumes pending.
+let latestRevision;
+let interruptedSentence;
 let waiting;
+let discardJob;
 let inspection;
 // Keep automatic submission off until a routed utterance has landed safely.
 let unresolved = false;
@@ -902,7 +1250,7 @@ function scheduleRetry(job) {
       });
       if (waiting !== job) return;
       if (result.error || result.result?.failure)
-        throw Error(result.result?.failure || result.error.message);
+        throw commandError(result);
       if (result.result?.busy === job.message.retryId) {
         job.timer = setTimeout(check, 1000);
         return;
@@ -921,9 +1269,35 @@ function scheduleRetry(job) {
 
 function sent() {
   port?.postMessage("send-clicked");
-  status("OK", "Clicked the T3 send button");
+  idle("Clicked the T3 send button");
 }
 let automatic = false;
+// Page failures already showed feedback in the originating document.
+function commandError(result) {
+  return Object.assign(Error(result.result?.failure || result.error.message), {
+    fromPage: !!result.result?.failure,
+  });
+}
+
+async function warn(badge, title, message = title) {
+  status(badge, title);
+  const current = generation;
+  try {
+    const win = await chrome.windows.getLastFocused();
+    if (!win.focused) return;
+    const [tab] = await chrome.tabs.query({ windowId: win.id, active: true });
+    if (current !== generation || !tab?.active || !/^https?:\/\//i.test(tab.url || "") ||
+        tab.url.startsWith("https://chromewebstore.google.com/")) return;
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: execute,
+      args: [{ action: "warning", text: message }],
+    });
+  } catch {
+    // Protected pages and closed tabs still have the badge and tooltip.
+  }
+}
+
 function reportFailure(error) {
   const msg = error.message || "";
   const code = /draft/i.test(msg)
@@ -932,7 +1306,10 @@ function reportFailure(error) {
       ? "send-unavailable"
       : "composer-unavailable";
   port?.postMessage(code);
-  status("?", msg);
+  if (error.fromPage) return status("?", msg);
+  const message = msg === "Repeat hint using phonetic letters" ? msg :
+    "Dexter couldn’t complete that command. Check the active tab and try again.";
+  return warn("?", msg, message);
 }
 let promptJob;
 
@@ -952,7 +1329,7 @@ function finish(job, approved = false) {
   if (!approved && job.documentId) inDocument(job, "dismiss").catch(() => {});
   port?.postMessage((approved ? "approve:" : "dismiss:") + job.request);
   status(
-    automatic ? "AUT" : "ON",
+    automatic ? "AUT" : "MAN",
     approved ? "Shortcut confirmed" : "Shortcut cancelled",
   );
 }
@@ -981,6 +1358,28 @@ async function decide(request) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.lostFocus && sender.frameId === 0) {
+    const job = waiting || pending;
+    if (job && sender.tab?.id === job.tab && sender.documentId === job.documentId &&
+        message.lostFocus === (job.message?.retryId || job.token)) interrupt();
+    return;
+  }
+  if (message?.edited && sender.frameId === 0) {
+    const job = waiting || pending || discardJob;
+    if (job && sender.tab?.id === job.tab && sender.documentId === job.documentId &&
+        message.edited === (job.message?.retryId || job.token || job.discardId)) {
+      interrupt();
+      respond(true);
+      void warn("HLD", "Keyboard edit cancelled the pending action. Draft held. Say “Send it” to send." +
+        (automatic ? " Auto-send stays on for new drafts." : " Manual sending is on."));
+    }
+    return;
+  }
+  if (message?.picked && sender.frameId===0 && sender.tab?.active && sender.documentId && port) {
+    port?.postMessage({picked:message.picked,request:message.request,document:sender.documentId});
+    respond(true);
+    return;
+  }
   const job = promptJob;
   if (
     !job ||
@@ -1009,17 +1408,20 @@ function limitInspection(job, ms) {
   job.timer = setTimeout(() => {
     if (inspection !== job) return;
     interrupt();
-    status("?", "Speech request expired. Repeat the full dictation.");
+    void warn("?", "Speech request expired. Repeat the full dictation.");
   }, ms);
 }
 
 function interrupt() {
+  if (discardJob) clearTimeout(discardJob.timer);
+  discardJob = undefined;
   if (promptJob) finish(promptJob);
   generation++;
   clearInspection();
   if (waiting) clearTimeout(waiting.timer);
+  if (pending?.sentence) interruptedSentence = pending.token;
   if (pending || waiting) {
-    status(automatic ? "AUT" : "ON", "Automatic send cancelled");
+    status(automatic ? "AUT" : "MAN", "Automatic send cancelled");
     port?.postMessage("send-cancelled");
   }
   pending = undefined;
@@ -1028,7 +1430,7 @@ function interrupt() {
 chrome.tabs.onActivated.addListener(interrupt);
 chrome.tabs.onUpdated.addListener((tab, changes) => {
   if (
-    (inspection?.tab === tab ||
+    (discardJob?.tab === tab || inspection?.tab === tab ||
       waiting?.tab === tab ||
       pending?.tab === tab ||
       promptJob?.tab === tab) &&
@@ -1038,7 +1440,21 @@ chrome.tabs.onUpdated.addListener((tab, changes) => {
 });
 chrome.windows.onFocusChanged.addListener(interrupt);
 
+let badgeRevision = 0;
+function idle(title = "Listening") {
+  status(automatic ? "AUT" : "MAN", title);
+}
 function status(text, title) {
+  const revision = ++badgeRevision;
+  const transient = { "?":5500, BLK:5500, SAY:5500, TAB:5500, T3:30000, PCK:30000 };
+  if (transient[text] && typeof setTimeout === "function") {
+    const timer = setTimeout(() => {
+      if (badgeRevision === revision) idle();
+    }, transient[text]);
+    timer?.unref?.();
+  }
+  if (!["", "...", "OFF", "ZZ"].includes(text))
+    title += automatic ? " · Auto-send on" : " · Manual sending";
   chrome.action.setBadgeText({ text: text.slice(0, 3) });
   chrome.action.setTitle({
     title: `Dexter ${chrome.runtime.getManifest().version} — ${title}`,
@@ -1046,6 +1462,27 @@ function status(text, title) {
 }
 async function route(message) {
   const { action } = message;
+  if (action === "sentenceWait") {
+    if (!pending?.sentence || pending.token !== message.token) return;
+    pending = undefined;
+    if (message.reason === "unavailable")
+      return warn("?", "Completion check unavailable. Continue or say “Send it”.");
+    return idle("Waiting for more dictation. Say Send it to submit.");
+  }
+  if (action === "confirmDiscard") {
+    const job = discardJob;
+    interrupt();
+    if (!job || Date.now() >= job.deadline) return warn("?", "No pending discard. Draft kept.");
+    return dispatch({...message, discardId:job.discardId}, undefined, {source:job});
+  }
+  if (promptJob && action === "cancel") {
+    interrupt();
+    return;
+  }
+  if (discardJob && action === "cancel") {
+    interrupt();
+    return warn(automatic ? "AUT" : "MAN", "Discard cancelled. Draft kept.");
+  }
   if (action === "continuing") {
     if (
       inspection?.routing &&
@@ -1055,12 +1492,16 @@ async function route(message) {
     ) {
       inspection.continuing = true;
       limitInspection(inspection, 35000);
-      return status("MAN", "Continuing dictation. Say Wait to cancel.");
+      return status("…", "Continuing dictation. Say Wait to cancel.");
     }
-    return status(
+    return warn(
       "?",
       "Original composer unavailable. Repeat the full dictation.",
     );
+  }
+  if (action === "unheard") {
+    status("?", "No words recognised. Please repeat.");
+    return dispatch(message, undefined, {});
   }
   if (message.routing && action === "inspect") unresolved = true;
   if (["hold", "cancel", "discard"].includes(action)) unresolved = false;
@@ -1077,8 +1518,16 @@ async function route(message) {
     else if (promptJob?.request === message.request) finish(promptJob);
     return;
   }
-  if (action === "autoSend" && (!pending || pending.token !== message.token))
+  if (action === "autoSend" && (!pending || pending.token !== message.token ||
+      (pending.sentence && message.checked !== "yes"))) {
+    // A focus change can precede the native gate raising busy at silence.
+    if (message.checked === "yes" && message.token &&
+        message.token === interruptedSentence && !pending && !waiting) {
+      interruptedSentence = undefined;
+      port?.postMessage("send-cancelled");
+    }
     return;
+  }
   const reply =
     action === "notice" ||
     action === "selectThread" ||
@@ -1094,21 +1543,24 @@ async function route(message) {
       Date.now() >= source.deadline)
   ) {
     if (message.joined)
-      status("?", "Original composer unavailable. Repeat the full dictation.");
+      return warn("?", "Original composer unavailable. Repeat the full dictation.");
     return;
   }
   if (reply) clearInspection(true);
-  const scheduled = pending;
+  const scheduled = action === "autoSend" ? pending : undefined;
   if (action === "autoSend") pending = undefined;
   else interrupt();
   if (message.automatic) automatic = message.automatic === "on";
-  if (action === "speech" || action === "hold") return;
-  if (action === "blocked") return status("BLK", "Shortcut blocked for safety");
-  if (action === "autoOn") return status("AUT", "Automatic sending enabled");
-  if (action === "autoOff") return status("ON", "Manual sending");
+  if (action === "speech") return;
+  if (action === "hold") return idle("Send cancelled. Draft kept.");
+  if (action === "blocked") return warn("BLK", "Shortcut blocked for safety");
+  if (action === "autoOn" || action === "autoOff") {
+    automatic = action === "autoOn";
+    return idle();
+  }
   if (action === "sleep") return status("ZZ", "Listening for wake phrase");
   status(
-    automatic ? "AUT" : "ON",
+    automatic ? "AUT" : "MAN",
     automatic
       ? "Listening with automatic sending enabled"
       : "Listening with manual sending",
@@ -1142,23 +1594,36 @@ async function dispatch(message, scheduled, { job, source }) {
   const { action } = message;
   if (action === "notice") status("T3", "See the answer in T3");
   const current = generation;
+  const dropped = () => {
+    if (action === "autoSend" && message.checked === "yes" && scheduled === latestRevision && !pending && !waiting)
+      port?.postMessage("send-cancelled");
+  };
   const win = await chrome.windows.getLastFocused();
+  if (!win.focused && (action === "cancel" || action === "unheard")) return;
   if (!win.focused) throw Error("Focus Chrome first");
   const tabs = await chrome.tabs.query({ windowId: win.id });
-  if (current !== generation) return;
+  if (current !== generation) return dropped();
   const index = tabs.findIndex((tab) => tab.active);
+  if (index < 0 && action === "cancel") return;
   if (index < 0) throw Error("No active tab");
   if (source && tabs[index].id !== source.tab) return;
   if (action === "inspect" && message.routing) inspection.tab = tabs[index].id;
-  if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return;
+  if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return dropped();
   if (action === "nextTab" || action === "prevTab") {
+    if (tabs[index].url?.startsWith("http://127.0.0.1:3773/")) {
+      const [check] = await chrome.scripting.executeScript({
+        target: { tabId: tabs[index].id }, func: execute, args: [{ action: "checkMenu" }],
+      });
+      if (current !== generation) return;
+      if (check?.result?.choosing !== false)
+        return status("TAB", "Check the T3 composer and close suggestions before switching tabs.");
+    }
     const delta = action === "nextTab" ? 1 : -1;
     return chrome.tabs.update(
       tabs[(index + delta + tabs.length) % tabs.length].id,
       { active: true },
     );
   }
-  if (action === "unknown") throw Error("Repeat hint using phonetic letters");
   // Chrome omits the URL when this extension lacks access to the page.
   // Keep tab navigation available, but never inject or replay a blocked prompt.
   const url = tabs[index].url;
@@ -1167,6 +1632,8 @@ async function dispatch(message, scheduled, { job, source }) {
     !/^https?:\/\//i.test(url) ||
     url.startsWith("https://chromewebstore.google.com/")
   ) {
+    if (action === "cancel") return;
+    dropped();
     return status(
       "TAB",
       "Switch to T3 or a regular web page, then repeat your command.",
@@ -1176,18 +1643,44 @@ async function dispatch(message, scheduled, { job, source }) {
     if (promptJob !== job) return;
     Object.assign(job, { tab: tabs[index].id, window: win.id, url });
   }
+  if (["draft", "composer", "skill", "tabKey"].includes(action))
+    message = {...message, automatic: automatic ? "on" : "off"};
+  if (["send", "autoSend", "discard", "confirmDiscard", "cancel"].includes(action))
+    message = {...message, destination:url};
   const [result] = await chrome.scripting.executeScript({
     target: {
       tabId: tabs[index].id,
-      ...(source ? { documentIds: [source.documentId] } : {}),
+      ...(source ? { documentIds: [source.documentId] } :
+        scheduled?.documentId ? { documentIds: [scheduled.documentId] } : {}),
     },
     func: execute,
     args: [message],
   });
-  if (current !== generation && !job) return;
+  if (current !== generation && !job) return dropped();
+  if (result.result?.discardId && result.documentId) {
+    const confirm = {tab:tabs[index].id, documentId:result.documentId,
+      discardId:result.result.discardId, deadline:Date.now()+10000};
+    discardJob = confirm;
+    confirm.timer = setTimeout(() => {
+      if (discardJob !== confirm) return;
+      discardJob = undefined;
+      status(automatic ? "AUT" : "MAN", "Discard expired. Draft kept.");
+    }, 10000);
+    return status("CFM", "Say Confirm discard or Cancel within ten seconds");
+  }
+  if (result.result?.choosing) {
+    if (action === "inspect") {
+      if (message.routing) {
+        clearInspection(true);
+        unresolved = false;
+      }
+      port?.postMessage({ request: message.request, choosing: true });
+    }
+    return;
+  }
   if (job) {
     if (result.result?.failure && job === promptJob)
-      throw Error(result.result.failure);
+      throw commandError(result);
     if (!result.documentId || result.result !== true) return;
     job.documentId = result.documentId;
     if (job !== promptJob) return inDocument(job, "dismiss").catch(() => {});
@@ -1204,8 +1697,12 @@ async function dispatch(message, scheduled, { job, source }) {
     });
     if (current !== generation || completion?.result !== true) return;
   }
+  if (action === "draft" && result.result?.picked && result.documentId) {
+    port?.postMessage({picked:result.result.picked, request:result.result.request, document:result.documentId});
+    return;
+  }
   if (typeof result.result === "string") port.postMessage(result.result);
-  if (result.result?.failure) throw Error(result.result.failure);
+  if (result.result?.failure) throw commandError(result);
   if (result.error) throw Error(result.error.message);
   if (action === "inspect" && result.result?.rows && result.documentId) {
     if (message.routing) {
@@ -1239,16 +1736,30 @@ async function dispatch(message, scheduled, { job, source }) {
     else throw Error("Draft no longer available");
   }
   if (source?.routing || result.result?.manual) unresolved = false;
+  if(action==="sendHint") return status("SAY","Say Send it or Send prompt.");
+  if(action==="notice" && message.choices==="yes") return status("PCK","Say a number or click a thread within 30 seconds");
   if (result.result?.manual) {
     return status(
-      "MAN",
-      (message.fallback ? message.fallback + " " : "") +
-        "Draft held for manual send. Say Send it or Discard draft.",
+      "HLD",
+      (result.result.reason || "Check this draft.") + " Say Send it." +
+        (automatic ? " Auto-send stays on for new drafts." : " Manual sending is on."),
     );
   }
-  if ((result.result?.drafted || result.result?.tab) && message.token) {
-    pending = { tab: tabs[index].id, token: message.token };
-    status("2s", "Sending after two seconds of silence. Speak to interrupt.");
+  if (
+    (result.result?.drafted || result.result?.tab) &&
+    message.token &&
+    !result.result?.choosing
+  ) {
+    const sentence = message.sentence === "yes";
+    pending = { tab: tabs[index].id, documentId:result.documentId, token: message.token, sentence };
+    latestRevision = pending;
+    interruptedSentence = undefined;
+    if (sentence) {
+      // Only opaque voice revision IDs leave the composer.
+      port?.postMessage({sentence: message.token, prior: result.result?.prior || ""});
+    }
+    status("2s", sentence ? "Checking completion during two seconds of silence." :
+      "Sending after two seconds of silence. Speak to interrupt.");
   }
 }
 
@@ -1270,6 +1781,6 @@ chrome.action.onClicked.addListener(() => {
     if (port !== connection) return;
     port = null;
     interrupt();
-    status("OFF", reason || "Stopped");
+    void warn("OFF", reason || "Stopped", "Dexter stopped listening. Click the Dexter icon to restart.");
   });
 });

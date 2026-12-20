@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from . import navigation
 from .claude import ACTIONS, candidate
-from .intent import coding_subject
+from .intent import coding_subject, eligible
 from .keys import Shortcuts, parse_chord
 
 WORDS: dict[str, str] = dict(
@@ -53,11 +53,20 @@ GROUPS = {
             "press enter",
         ),
         "hold": ("wait", "hold on", "cancel send", "don't send yet"),
-        "discard": ("discard draft", "cancel draft", "clear draft"),
+        "confirmDiscard": ("confirm discard", "confirm discard draft"),
+        "discard": (
+            "discard draft",
+            "clear draft",
+            "cancel draft",
+            "clear the draft",
+            "cancel the draft",
+        ),
     },
     "Automatic sending": {
         "autoOn": (
             "auto send on",
+            "enable auto mode",
+            "set auto mode",
             "enable auto send",
             "enable automatic sending",
             "turn on auto send",
@@ -111,6 +120,8 @@ COMMANDS = {
 
 
 def composer_query(key: str, text: str) -> dict[str, str] | None:
+    if key in {"at file", "slash"}:
+        return {"action": "composer", "text": "@" if key == "at file" else "/"}
     if key.startswith("at file "):
         # The transcriber may already have rendered spoken separators.
         parts = re.findall(r"[a-z0-9]+|[./_-]", text.lower())
@@ -139,16 +150,46 @@ def composer_query(key: str, text: str) -> dict[str, str] | None:
     }
 
 
+def selection_terms(text: str) -> dict[str, str]:
+    """Only the focused T3 page may apply these alternatives to an owned query."""
+    key = normalize(text)
+    if key == "clear":
+        return {"filterFile": "", "filterSlug": ""}
+    if key.startswith("filter "):
+        text = re.split("filter", text, maxsplit=1, flags=re.I)[-1]
+        key = key[7:]
+    if not key:
+        return {}
+    file_query = composer_query("at file " + key, "at file " + text)
+    assert file_query
+    return {"filterFile": file_query["text"][1:], "filterSlug": key.replace(" ", "-")}
+
+
 def menu_option(key: str) -> str:
+    if key in {"up", "down"}:
+        return "previous" if key == "up" else "next"
     if key in {"next", "previous", "next option", "previous option"}:
         return key.split()[0]
-    if key.startswith("choose "):
-        number = key.removeprefix("choose ")
-        names = "one two three four five six seven eight nine ten".split()
-        if number in names:
-            return str(names.index(number) + 1)
-        if re.fullmatch(r"[1-9][0-9]?", number):
-            return number
+    if re.fullmatch(
+        r"(?:choose|select|pick)(?: (?:this|that)(?: one)?)?|accept(?: suggestion)?",
+        key,
+    ):
+        return "highlighted"
+    number = re.sub(r"^(?:choose|select|pick) ", "", key)
+    names = (
+        "one two three four five six seven eight nine ten eleven twelve thirteen "
+        "fourteen fifteen sixteen seventeen eighteen nineteen"
+    ).split()
+    if number in names:
+        return str(names.index(number) + 1)
+    tens = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+    first, _, last = number.partition(" ")
+    if first in tens and (not last or last in names[:9]):
+        return str(
+            (tens.index(first) + 2) * 10 + (names.index(last) + 1 if last else 0)
+        )
+    if re.fullmatch(r"[1-9][0-9]?", number):
+        return number
     return ""
 
 
@@ -178,11 +219,14 @@ class Router:
         groups = {"Listening": [wake, [self.sleep]]}
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
-        groups["T3 prompts"].append(
-            ["Cancel (clear draft)", "Cancel send (keep draft)"]
-        )
         groups["T3 prompts"].append(["Dictate literally … (manual send)"])
         groups["T3 navigation"].append(list(PALETTE))
+        groups["T3 prompts"].append(
+            [
+                "Cancel (dismiss the active prompt or discard the draft)",
+                "Wait (keep the draft)",
+            ]
+        )
         groups["T3 navigation"].extend(
             [list(v[:1]) for v in navigation.COMMANDS.values()]
         )
@@ -198,9 +242,34 @@ class Router:
         )
         groups["Chrome and Vimium"].append(["click Delta Foxtrot (DF)"])
         groups["Composer suggestions"] = [
-            ["At file router dot pie", "Skill PR cycle", "Slash plan"],
-            ["Dollar skill PR cycle", "Slash skill PR cycle"],
-            ["Next option", "Previous option", "Choose two", "Hit Tab", "Cancel"],
+            ["At file router dot pie", "Skill PR super cycle", "Slash plan"],
+            ["Dollar skill PR super cycle", "Slash skill PR super cycle"],
+            [
+                "Choose",
+                "Select",
+                "Pick",
+                "Accept",
+                "Choose this one",
+                "Select that one",
+            ],
+            [
+                "Next",
+                "Down",
+                "Previous",
+                "Up",
+                "Two",
+                "Choose two",
+                "Tab",
+                "Cancel",
+                "Escape",
+            ],
+            [
+                "At file",
+                "Slash",
+                "Say a new filter",
+                "Clear",
+                "Cancel to restore draft",
+            ],
         ]
         groups["Keyboard"] = [
             ["Control C", "Control X", "Control V", "Control Z"],
@@ -265,8 +334,23 @@ class Router:
         if self.is_wake_phrase(key):
             self.awake = True
             return {"action": "wake"}
-        # Only allow navigation when waking, never Send or Discard.
+        # Wake-prefixed send commands require an already awake listener.
         prefix = normalize(self.wake) + " "
+        spoken = key.removeprefix(prefix)
+        if self.awake and normalize(self.wake) == "hey dexter":
+            spoken = spoken.removeprefix("dexter ")
+        if self.awake and spoken == "send":
+            return {"action": "sendHint"}
+        if self.awake and spoken != key and spoken in ("send it", "send now"):
+            return {"action": "send"}
+        if spoken != key and (nav := navigation.request(spoken)):
+            if nav.get("intent") == "find" or nav.get("intent", "").startswith(
+                "choose thread "
+            ):
+                self.awake = True
+                if self.hybrid and nav["intent"] == "find":
+                    nav["keywords"] = "yes"
+                return nav
         if key.startswith(prefix):
             command = COMMANDS.get(key.removeprefix(prefix))
             if command == "help":
@@ -346,7 +430,39 @@ class Router:
         # Only the focused browser knows whether suggestions are open.
         if option:
             draft["option"] = option
-        coding = self.hybrid and coding_request(key)
+            if key in ("one", "two", "three", "four", "five", "1", "2", "3", "4", "5"):
+                draft["pickerNumber"] = option
+            return draft
+        if key == "clear" or key.startswith("filter "):
+            draft.update(selection_terms(text))
+            return draft
+        # Normalize fillers only for the hold check. Never use the stripped
+        # phrase to execute a command or replace the original dictation.
+        request = re.sub(
+            r"^(?:(?:um|uh|okay|ok|alright|all right|so|now|right|actually|"
+            r"hey|just|well|then|and) )+",
+            "",
+            nav_key,
+        )
+        if (
+            self.hybrid
+            and self.automatic
+            and (
+                request != nav_key
+                or re.search(r"\b(?:because|why|reasons?|explanations?|how)\b", key)
+            )
+            and re.match(
+                r"^(?:open|close|hide|show|switch|toggle|expand|collapse|discard|"
+                r"clear|cancel|send|dismiss|navigate|jump|restore|go|take|bring|"
+                r"move to|move me|return|hop|head|pull|put|tuck|reveal|display)\b.*"
+                r"\b(?:side ?bar|panels?|panes?|tabs?|threads?|chats?|conversation|"
+                r"draft|message|prompt|help|phrases?|window|menu|back|forward|t3)\b",
+                control_phrase(request),
+            )
+        ):
+            draft["manual"] = "yes"
+            return draft
+        coding = self.hybrid and (coding_request(key) or discussion(key))
         if (
             self.hybrid
             and not coding
@@ -357,9 +473,31 @@ class Router:
             draft.update(action="inspect", intent="route")
         elif self.hybrid and self.automatic and not coding and uncertain_control(key):
             draft["manual"] = "yes"
+        elif self.automatic and self.hybrid:
+            sentence_candidate(draft)
         elif self.automatic and complete(text):
             draft["token"] = secrets.token_hex(12)
         return draft
+
+
+def sentence_candidate(draft: dict[str, str]) -> None:
+    """A token binds the check to a revision. It is not a send decision."""
+    draft.update(token=secrets.token_hex(12), sentence="yes")
+
+
+def routed_question(message: dict[str, str]) -> bool:
+    """Only plain questions with no eligible UI action escape a routing hold."""
+    if message.get("action") != "draft" or any(
+        message.get(k) for k in ("manual", "fallback", "joined")
+    ):
+        return False
+    text = message["text"]
+    key = normalize(text)
+    return bool(
+        re.match(r"^(?:what|which|who|how|where|why|is|are|do|does|when)\b", key)
+        and not uncertain_control(key)
+        and eligible(text, True) == ["draft"]
+    )
 
 
 def coding_request(key: str) -> bool:
@@ -389,8 +527,30 @@ def coding_request(key: str) -> bool:
     )
 
 
+def discussion(key: str) -> bool:
+    """Explanations and reports about controls are normal dictation."""
+    return bool(
+        re.search(
+            r"^(?:why|what caused|how(?! many\b)|"
+            r"what (?:does|did|happens|would happen)|"
+            r"is there (?:a reason|an explanation)|"
+            r"can you tell me how)\b|\b(?:thread (?:pool|safety)|"
+            r"(?:worker|separate|blocking|background) thread)\b",
+            key,
+        )
+        or re.match(
+            r"^(?:i (?:think|thought|noticed|said|tried|was|am|have|m|don t|can t)|"
+            r"we (?:are|were|should|have|need to discuss)|let s (?:discuss|talk)|"
+            r"(?:this|that|it) [a-z0-9 ]*\b(?:mentions|describes|discusses)|"
+            r"it (?:seems|looks|was|is)|the (?:commands?|threads?|help|switch) "
+            r"(?:is|are|was|were|does|did|seems|should|works?|stopped))\b",
+            key,
+        )
+    )
+
+
 def uncertain_control(key: str) -> bool:
-    """Catch control vocabulary even when the request grammar missed it."""
+    """Hold command-like fragments and requests, not incidental vocabulary."""
     return bool(
         re.search(
             r"\b(?:t3|side ?bar|sidepanel|panels?|panes?|details?|threads?|chats?|"
@@ -399,6 +559,15 @@ def uncertain_control(key: str) -> bool:
             r"attention|jobs?)\b",
             key,
         )
+    )
+
+
+def control_phrase(key: str) -> str:
+    return re.sub(
+        r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
+        r"|let s |let me |i d like to |i need to |i want to )?(?:please )?",
+        "",
+        navigation.conversational(key),
     )
 
 
@@ -418,12 +587,7 @@ def control_candidate(key: str, text: str) -> bool:
         return False
     if navigation.non_chat_destination(key):
         return False
-    phrase = re.sub(
-        r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
-        r"|let s |let me |i d like to |i need to |i want to )?(?:please )?",
-        "",
-        key,
-    )
+    phrase = control_phrase(key)
     return bool(
         re.match(
             r"^(?:switch|jump|hop|head|move|take|return|bring|go|navigate|back|forward|"

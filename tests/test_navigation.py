@@ -117,10 +117,12 @@ def test_panel_prose_stays_out_of_title_search_and_classification(
 def test_context():
     nav = Navigator()
     rows = [A, B, C]
-    assert (
-        nav.resolve(command("Switch to the Speech T3 thread"), rows)["action"]
-        == "notice"
-    )
+    answer = nav.resolve(command("Switch to the Speech T3 thread"), rows)
+    assert answer["action"] == "notice"
+    assert answer["text"].splitlines()[1:] == [
+        "1. Speech in Dexter",
+        "2. Speech in Audio",
+    ]
     assert nav.resolve(command("Choose thread two"), rows)["id"] == "3"
     assert (
         nav.resolve(command("Switch to thread named Speech in Dexter"), rows)["id"]
@@ -192,7 +194,7 @@ def test_bridge():
         assert replies[-1]["action"] == "notice"
         assert replies[-1]["request"] == job["request"]
     assert "choose" in replies[0]["text"]
-    assert "resolve" in replies[1]["text"]
+    assert replies[1]["choices"] == "yes"
     assert len(replies) == 2
 
 
@@ -361,6 +363,7 @@ def test_unmarked_title_and_local_suggestions():
         "action": "inspect",
         "intent": "find",
         "target": "dexter pr manager",
+        "title_search": "yes",
     }
     assert nav.resolve(exact, [A, row]) == {"action": "selectThread", "id": "2"}
     with patch("dexter.navigation.infer") as model:
@@ -503,3 +506,26 @@ def test_last_thread_requires_disambiguation(phrase: str):
     assert "Go back" in result["text"] and "Latest thread" in result["text"]
     assert command("Go back") == {"action": "inspect", "intent": "back"}
     assert command("Latest thread") == {"action": "inspect", "intent": "recent"}
+
+
+@pytest.mark.parametrize("heard", ["Quen", "Quinn", "Queen", "When"])
+def test_misheard_model_name(heard: str):
+    nav = Navigator(port=8091)
+    qwen = replace(B, title="Qwen model")
+    rows = [A, replace(C, title="Other model"), qwen]
+    with patch("dexter.navigation.infer") as model:
+        answer = nav.resolve(command(f"Switch to thread {heard} model"), rows)
+        model.assert_not_called()
+    assert answer["action"] == "notice"
+    assert "1. Qwen model in Dexter" in answer["text"]
+    assert nav.resolve(command("choose thread one"), rows)["id"] == qwen.id
+    assert nav.resolve(command("Switch to thread Qwen model"), rows)["id"] == qwen.id
+
+
+def test_weak_matches_are_bounded_and_never_auto_selected():
+    rows = [replace(B, id=str(i), title=f"Model {i}") for i in range(8)]
+    nav = Navigator()
+    result = nav.resolve(command("Switch to thread zzz"), rows)
+    assert result["action"] == "notice"
+    assert len(nav.choices) == 5
+    assert nav.resolve(command("choose thread five"), rows)["id"] == "4"
