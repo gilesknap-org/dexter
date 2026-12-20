@@ -51,6 +51,10 @@ function execute({
       feedback(text, true);
       return;
     }
+    if (action === "unheard") {
+      feedback("I didn’t catch that. Please repeat.",true);
+      return;
+    }
     globalThis.dexterTab?.cancel();
     const active = globalThis.dexterPrompt;
     if (action === "cancel" && active) {
@@ -65,11 +69,7 @@ function execute({
     }
     if (action === "cancel" && (!document.hasFocus() ||
         (destination && destination !== location.href))) return;
-    if (!document.hasFocus()) throw Error("Focus Chrome first");
-    if (action === "unheard") {
-      feedback("I didn’t catch that. Please repeat.",true);
-      return;
-    }
+    if (action !== "checkMenu" && !document.hasFocus()) throw Error("Focus Chrome first");
     const help = globalThis.dexterHelp;
     const t3 =
       location.origin === "http://127.0.0.1:3773" &&
@@ -149,6 +149,7 @@ function execute({
     // T3 can unmount the drawer between searches or when there are no matches.
     const owned = t3 && globalThis.dexterQuery;
     const choosing = visible || !!owned;
+    if (action === "checkMenu" && !document.hasFocus()) return { choosing };
     const entryKey = () => globalThis.navigation?.currentEntry?.key;
     function forgetQuery() {
       globalThis.dexterQuery?.controller.abort();
@@ -1367,7 +1368,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return;
   }
   if (message?.picked && sender.frameId===0 && sender.tab?.active && sender.documentId && port) {
-    port.postMessage({picked:message.picked,request:message.request,document:sender.documentId});
+    port?.postMessage({picked:message.picked,request:message.request,document:sender.documentId});
     respond(true);
     return;
   }
@@ -1577,17 +1578,21 @@ async function dispatch(message, scheduled, { job, source }) {
   const { action } = message;
   if (action === "notice") status("T3", "See the answer in T3");
   const current = generation;
+  const dropped = () => {
+    if (action === "autoSend" && message.checked === "yes" && !pending && !waiting)
+      port?.postMessage("send-cancelled");
+  };
   const win = await chrome.windows.getLastFocused();
   if (!win.focused && action === "cancel") return;
   if (!win.focused) throw Error("Focus Chrome first");
   const tabs = await chrome.tabs.query({ windowId: win.id });
-  if (current !== generation) return;
+  if (current !== generation) return dropped();
   const index = tabs.findIndex((tab) => tab.active);
   if (index < 0 && action === "cancel") return;
   if (index < 0) throw Error("No active tab");
   if (source && tabs[index].id !== source.tab) return;
   if (action === "inspect" && message.routing) inspection.tab = tabs[index].id;
-  if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return;
+  if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return dropped();
   if (action === "nextTab" || action === "prevTab") {
     if (tabs[index].url?.startsWith("http://127.0.0.1:3773/")) {
       const [check] = await chrome.scripting.executeScript({
@@ -1610,6 +1615,7 @@ async function dispatch(message, scheduled, { job, source }) {
     url.startsWith("https://chromewebstore.google.com/")
   ) {
     if (action === "cancel") return;
+    dropped();
     return status(
       "TAB",
       "Switch to T3 or a regular web page, then repeat your command.",
@@ -1632,7 +1638,7 @@ async function dispatch(message, scheduled, { job, source }) {
     func: execute,
     args: [message],
   });
-  if (current !== generation && !job) return;
+  if (current !== generation && !job) return dropped();
   if (result.result?.discardId && result.documentId) {
     const confirm = {tab:tabs[index].id, documentId:result.documentId,
       discardId:result.result.discardId, deadline:Date.now()+10000};
@@ -1674,7 +1680,7 @@ async function dispatch(message, scheduled, { job, source }) {
     if (current !== generation || completion?.result !== true) return;
   }
   if (action === "draft" && result.result?.picked && result.documentId) {
-    port.postMessage({picked:result.result.picked, request:result.result.request, document:result.documentId});
+    port?.postMessage({picked:result.result.picked, request:result.result.request, document:result.documentId});
     return;
   }
   if (typeof result.result === "string") port.postMessage(result.result);

@@ -436,6 +436,21 @@ class Router:
         if key.startswith("filter "):
             draft.update(selection_terms(text))
             return draft
+        # A reason attached to a UI request does not make it coding prose.
+        if (
+            self.hybrid
+            and self.automatic
+            and discussion(key)
+            and re.match(
+                r"^(?:open|close|hide|show|switch|toggle|expand|collapse|discard|"
+                r"clear|cancel|send|dismiss|navigate|jump|restore|go back)\b.*"
+                r"\b(?:side ?bar|panels?|panes?|tabs?|threads?|chats?|conversation|"
+                r"draft|message|prompt|help|phrases?|window|menu|t3)\b",
+                navigation.conversational(nav_key),
+            )
+        ):
+            draft["manual"] = "yes"
+            return draft
         coding = self.hybrid and (coding_request(key) or discussion(key))
         if (
             self.hybrid

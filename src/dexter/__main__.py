@@ -248,8 +248,8 @@ def main(args: Sequence[str] | None = None) -> None:
                 original = action["text"] if action.get("intent") == "route" else ""
                 if action["action"] == "inspect":
                     action = bridge.start(action)
-                # Attach the deterministic alternative after Bridge.start strips
-                # the transcript. Model replies never carry these fields.
+                # Attach transcript-derived search terms after Bridge.start strips
+                # the original text. Model replies never carry these fields.
                 if action["action"] in {"inspect", "draft"} and not (
                     action.get("joined") or action.get("option")
                 ):

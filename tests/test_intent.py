@@ -498,3 +498,17 @@ def test_abandon_after_rows_received():
     bridge.receive({"request": request, "abandoned": True})
     assert not gate.pending and not gate.original
     assert not gate.resolved({"request": request})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Close the sidebar because it is in the way",
+        "Discard the draft because it is wrong",
+        "Close this thread, the reason is it is done",
+        "Could you please hide the panel because it blocks the editor",
+    ],
+)
+def test_explanations_do_not_authorize_control_requests(text: str):
+    router = Router(awake=True, hybrid=True, automatic=True)
+    assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}

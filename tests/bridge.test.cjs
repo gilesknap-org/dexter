@@ -2402,3 +2402,40 @@ test("dictation after a file pick resumes the previous Qwen context without its 
   await b.route({ action: "autoSend", token: "first", checked: "yes" });
   assert.equal(b.sent(), 0);
 });
+
+test("tab navigation with the address bar focused still respects open menus", async () => {
+  const b = menuBrowser();
+  const { chrome, document } = b.context;
+  document.hasFocus = () => false;
+  chrome.tabs.query = async () => [
+    { id: 1, active: true, url: "http://127.0.0.1:3773/" },
+    { id: 2 }, { id: 3 },
+  ];
+  const selected = [];
+  chrome.tabs.update = async id => selected.push(id);
+  await b.route({ action: "nextTab" });
+  await b.route({ action: "prevTab" });
+  b.menu.open = true;
+  await b.route({ action: "nextTab" });
+  assert.deepEqual(selected, [2, 3]);
+  assert.ok(b.run({ action: "draft", text: "blocked" }).failure);
+});
+
+test("unheard feedback leaves Tab capture alone", async () => {
+  const b = completionBrowser(({ editor, run }) => {
+    run({ action: "unheard" });
+    editor.value = "Suggested prompt";
+  });
+  await b.route({ action: "tabKey" });
+  assert.equal(await b.context.dexterTab.done, true);
+  assert.equal(b.sent(), 0);
+});
+
+test("a checked send dropped on a different tab releases the native gate", async () => {
+  const b = sentenceBrowser();
+  await b.dictate("a");
+  b.context.chrome.tabs.query = async () => [{ id: 2, active: true }];
+  await b.approve("a");
+  assert.equal(b.messages.at(-1), "send-cancelled");
+  assert.equal(b.sent(), 0);
+});
