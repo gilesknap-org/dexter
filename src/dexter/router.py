@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from . import navigation
 from .claude import ACTIONS, candidate
+from .intent import coding_subject
 from .keys import Shortcuts, parse_chord
 
 WORDS: dict[str, str] = dict(
@@ -263,6 +264,12 @@ def coding_request(key: str) -> bool:
         task,
     ):
         return True
+    if coding_subject(task) and not re.search(
+        r"\b(?:switch to|jump|take me|navigate|hop|chat|thread|conversation|t3)\b|"
+        r"^(?:open|pull up|go to)\b",
+        task,
+    ):
+        return True
     if re.search(r"\b(?:chat|thread|conversation|t3|sidebar|panel)\b", task):
         return False
     return bool(
@@ -306,7 +313,7 @@ def control_candidate(key: str, text: str) -> bool:
         return False
     phrase = re.sub(
         r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
-        r"|let s |i d like to |i need to |i want to )?(?:please )?",
+        r"|let s |let me |i d like to |i need to |i want to )?(?:please )?",
         "",
         key,
     )

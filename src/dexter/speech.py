@@ -70,18 +70,46 @@ class SilenceGate:
         self.frames = 0
         self.start = 0.0
         self.pending = ""
+        self.original = ""
+        self.interrupted = False
         self.lock = Lock()
 
-    def arm(self, token: str, pending: str = "") -> None:
+    def arm(self, token: str, pending: str = "", original: str = "") -> None:
         with self.lock:
             self.pending = pending
+            self.original = original
+            self.interrupted = False
             self.reset(token)
 
-    def resolved(self, message: dict[str, str]) -> None:
+    def resolved(self, message: dict[str, str]) -> bool:
+        """Reject superseded model replies, even before the next transcript."""
         with self.lock:
-            if self.pending and message.get("request") == self.pending:
-                self.pending = ""
-                self.reset("")
+            if (
+                self.interrupted
+                or not self.pending
+                or message.get("request") != self.pending
+            ):
+                return False
+            self.pending = self.original = ""
+            self.reset("")
+            return True
+
+    def continuation(self, action: dict[str, str]) -> dict[str, str]:
+        """Bind a second sentence to the first inspection, never a new tab."""
+        with self.lock:
+            if self.pending and (
+                action["action"] == "draft" or action.get("intent") == "route"
+            ):
+                action = {
+                    "action": "draft",
+                    "routing": "yes",
+                    "joined": "yes",
+                    "request": self.pending,
+                    "text": self.original + " " + action["text"],
+                }
+            self.pending = self.original = ""
+            self.interrupted = False
+            return action
 
     def reset(self, token: str) -> None:
         self.token = token
@@ -93,8 +121,12 @@ class SilenceGate:
             return self.advance(talking)
 
     def advance(self, talking: bool) -> dict[str, str] | None:
-        if talking and (self.pending or self.busy.is_set()):
-            self.pending = ""
+        if talking and self.pending:
+            if self.interrupted:
+                return None
+            self.interrupted = True
+            return {"action": "continuing", "request": self.pending}
+        if talking and self.busy.is_set():
             self.busy.clear()
             self.token = ""
             return {"action": "speech"}

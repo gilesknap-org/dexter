@@ -162,8 +162,8 @@ def main(args: Sequence[str] | None = None) -> None:
     gate = None
 
     def reply(message: dict[str, str]) -> None:
-        if gate:
-            gate.resolved(message)
+        if gate and message.get("routing") and not gate.resolved(message):
+            return
         emit(message)
 
     resolver = (
@@ -201,6 +201,9 @@ def main(args: Sequence[str] | None = None) -> None:
             if native and not action:
                 status("sleeping")
             if action and native:
+                if gate:
+                    action = gate.continuation(action)
+                original = action["text"] if action.get("intent") == "route" else ""
                 if action["action"] == "inspect":
                     action = bridge.start(action)
                 if action["action"] == "autoOn":
@@ -212,7 +215,8 @@ def main(args: Sequence[str] | None = None) -> None:
                 if gate:
                     gate.arm(
                         action.get("token", ""),
-                        action["request"] if action.get("routing") else "",
+                        action["request"] if original else "",
+                        original,
                     )
                 emit(action)
             elif not native:

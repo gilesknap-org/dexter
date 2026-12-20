@@ -36,54 +36,80 @@ LABELS = (
 def eligible(text: str, help_open: bool) -> list[str]:
     """Constrain directional and status actions to evidence in the utterance."""
     key = words(text)
-    labels = list(LABELS)
-    for label, pattern in {
-        "back": r"back|return|before|last|previous|where i was",
-        "forward": r"forward|undo",
-        "current": r"this|current|here|chat i|thread i",
-        "working": r"threads|chats|jobs|tasks|agents|conversations|sidebar|t3|running",
-        "input": r"input|approval|attention|reply|waiting|awaiting|need|needs",
-    }.items():
-        if not re.search(r"\b(?:" + pattern + r")\b", key):
-            labels.remove(label)
-    if non_chat_destination(key):
-        labels = [label for label in labels if label not in ("back", "forward")]
-    if re.search(r"\b(?:thread|conversation|chat)(?: for me| please)?$", key):
-        labels.remove("help")
-    if not help_open or "help" not in labels:
-        labels.remove("closeHelp")
-    for label in PANELS:
-        topic = (
-            r"side ?bar|side panel|(?:thread|chat|conversation) list|left|"
-            r"list of (?:my )?(?:threads|chats|conversations)"
-            if label.endswith("Sidebar")
-            else r"details?|right|information"
-        )
-        if (
-            label.startswith("toggle") and "toggle" not in key.split()
-        ) or not re.search(r"\b(?:" + topic + r")\b", key):
-            labels.remove(label)
-    if re.search(
-        r"\b(show|see|restore|display|bring (?:\w+ ){0,6}(?:up|back)|"
-        r"expand|reveal|open)\b",
-        key,
+    labels = ["draft"]
+
+    def has(pattern: str) -> bool:
+        return bool(re.search(r"\b(?:" + pattern + r")\b", key))
+
+    if coding_subject(key):
+        return labels
+    if has(r"help|phrases?|commands?|what i can say|things i can say|ask dexter"):
+        labels.append("help")
+        if help_open:
+            labels.append("closeHelp")
+
+    if has(r"switch|jump|hop|take me|bring me|go to|move to|navigate") or (
+        has("bring up|pull up|open") and has("chat|conversation|thread")
     ):
-        labels = [label for label in labels if not label.startswith(("hide", "toggle"))]
-    if re.search(r"\b(hide|close|collapse|out of|away|tuck|rid of)\b", key):
-        labels = [label for label in labels if not label.startswith(("show", "toggle"))]
-    # A direct panel operation cannot be a thread nomination. Keep draft
-    # available for feature requests and discussion that survived the filter.
-    panels = [label for label in labels if label in PANELS]
-    if (
-        len(panels) == 1
-        and re.search(r"\b(?:side ?bar|details|list of threads|thread list)\b", key)
-        and not re.search(
-            r"\b(?:named|called|about|help|which|what|busy|running|waiting|input)\b",
+        labels.append("clarify")
+    if not non_chat_destination(key):
+        if has(
+            r"(?:go|switch|jump|head|move|get|me) back|return (?:me|to)|"
+            r"(?:last|previous) (?:t3 )?(?:chat|thread|conversation)|"
+            r"back (?:to|where)|^back"
+        ):
+            labels.append("back")
+        if has(r"(?:go|move|me|step) forward|forward in|undo navigation|^forward"):
+            labels.append("forward")
+
+    current = has(
+        r"(?:this|current) (?:t3 )?(?:thread|chat|conversation|agent)|"
+        r"(?:chat|thread|conversation) i (?:m|am)"
+    )
+    activity = has("busy|running|working|at work|doing|active|status")
+    attention = has("input|approvals?|attention|reply|waiting|awaiting|need|needs")
+    if current and (activity or attention):
+        labels.append("current")
+    else:
+        if activity and has("threads|chats|jobs|tasks|agents|conversations|sidebar|t3"):
+            labels.append("working")
+        if attention and has(
+            r"threads|agents|chats|conversations|t3|approval|"
+            r"(?:my|a) (?:input|reply|attention)|waiting (?:on|for) me"
+        ):
+            labels.append("input")
+
+    show = has(
+        r"show|see|restore|display|bring (?:\w+ ){0,6}(?:up|back)|"
+        r"expand|reveal|open"
+    )
+    hide = has("hide|close|collapse|out of|away|tuck|rid of|dismiss")
+    toggle = has("toggle")
+    if sum((show, hide, toggle)) == 1 and not has(
+        "named|called|about|help|which|what|busy|running|waiting|input"
+    ):
+        verb = "show" if show else "hide" if hide else "toggle"
+        if has(
+            r"side ?bar|side panel|(?:thread|chat|conversation) list|"
+            r"list of (?:my )?(?:threads|chats|conversations)"
+        ):
+            return ["draft", verb + "Sidebar"]
+        if has("details?|right panel|information pane"):
+            return ["draft", verb + "Details"]
+    return labels
+
+
+def coding_subject(key: str) -> bool:
+    """Keep programming objects distinct from UI targets and chat history."""
+    return bool(
+        re.search(
+            r"\b(?:source code|code in|layout|logs?|error message|file handle|"
+            r"commits?|configuration|function|directory|module|branch|parser|"
+            r"implementation|behaviou?r|switch statement|dependency update|"
+            r"stack trace|source file|unit test|test suite|compiler|repository)\b",
             key,
         )
-    ):
-        return ["draft", *panels]
-    return labels
+    )
 
 
 class Resolver(Protocol):
@@ -131,6 +157,8 @@ I tried saying open help => draft
 Return to my last conversation => back
 Any approvals needed => input
 List running jobs => working
+Which of my chats are busy => working
+What can I ask the voice assistant to do => help
 What voice commands are available => help
 Put away the command list => closeHelp
 Reveal my conversation list => showSidebar
@@ -165,6 +193,8 @@ class T3Resolver:
         labels = eligible(text, context["help"])
         if "clarify" in labels:
             labels.extend(titles)
+        if labels == ["draft"]:
+            return {"action": "draft", "text": text}
         history = navigator.history[: navigator.cursor + 1][-3:]
         state.update(
             current=current.name[:100] if current else None,

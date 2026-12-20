@@ -425,6 +425,9 @@ class Bridge:
                 return {"action": "draft", "text": command["text"], "fallback": reason}
             return notice(reason)
 
+        if routing and data.get("unavailable"):
+            reply(fallback("Sidebar unavailable."))
+            return
         if self.worker and self.worker.is_alive():
             reply(fallback("Resolver busy."))
             return

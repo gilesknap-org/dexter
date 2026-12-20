@@ -8,7 +8,7 @@ import pytest
 
 from dexter.intent import T3Resolver, corrections, eligible
 from dexter.navigation import Bridge, Navigator, Row
-from dexter.router import Router
+from dexter.router import Router, complete
 from dexter.speech import SilenceGate
 
 ROWS = [
@@ -132,7 +132,7 @@ def test_draft_and_cancellation():
     gate.arm("", "pending")
     gate.resolved({**reply, "request": "old"})
     assert not gate.token
-    assert gate.update(True) == {"action": "speech"}
+    assert gate.update(True) == {"action": "continuing", "request": "pending"}
     gate.resolved({**reply, "request": "pending"})
     assert not gate.token
     gate.arm("", "fresh")
@@ -289,3 +289,127 @@ def test_history_vs_named_target_and_restore():
     assert eligible(restore, False) == ["draft", "showSidebar"]
     assert eligible("Bring the details back", False) == ["draft", "showDetails"]
     assert "working" in eligible("Show which agents are busy in the sidebar", False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Where is the current configuration stored?",
+        "What does the current function return?",
+        "Who wrote this module?",
+        "List the files in this directory",
+        "Tell me what the current branch is",
+        "Close the file handle before returning",
+        "Restore the previous behaviour",
+        "Go ahead and undo the last commit",
+        "Bring back the old sidebar layout",
+        "Show the sidebar code in app.tsx",
+        "Display the list of threads in the log",
+        "Get rid of the details in the error message",
+        "Is the parser handling empty input correctly?",
+    ],
+)
+def test_programming_objects_are_not_targets(text: str):
+    assert eligible(text, False) == ["draft"]
+    action = Router(awake=True, hybrid=True, automatic=True).route(text)
+    assert (
+        action
+        and action["action"] == "draft"
+        and bool(action.get("token")) == complete(text)
+    )
+
+
+def test_status_scope_and_destination():
+    assert eligible("Which of the conversations are busy right now?", False) == [
+        "draft",
+        "working",
+    ]
+    assert eligible("Is this conversation waiting for me?", False) == [
+        "draft",
+        "current",
+    ]
+    text = "Let me see this thread's details"
+    assert (Router(awake=True, hybrid=True).route(text) or {}).get("intent") == "route"
+    assert eligible(text, False) == ["draft", "showDetails"]
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        "Please check the tests too.",
+        "Is this conversation busy?",
+        "Wait",
+        "Cancel",
+        "Discard draft",
+        "Control W",
+    ],
+)
+def test_delayed_classification(second: str):
+    from threading import Event
+
+    router = Router(awake=True, hybrid=True, automatic=True)
+    gate = SilenceGate()
+    replies: list[dict[str, str]] = []
+
+    def reply(message: dict[str, str]):
+        if gate.resolved(message):
+            replies.append(message)
+
+    bridge = Bridge(0, reply, T3Resolver(1234, {}, []))
+    text = "Can you bring up the sidebar again?"
+    first = router.route(text)
+    assert first and first["intent"] == "route"
+    request = bridge.start(first)["request"]
+    gate.arm("", request, text)
+    started, release = Event(), Event()
+
+    async def delayed(*args: object) -> str:
+        started.set()
+        assert release.wait(3)
+        return "showSidebar"
+
+    with patch("dexter.intent.completion", delayed):
+        bridge.receive(
+            {"request": request, "document": "doc", "context": CONTEXT, "rows": []}
+        )
+        assert started.wait(2)
+        assert gate.update(True) == {"action": "continuing", "request": request}
+        assert gate.update(True) is None
+        action = router.route(second)
+        assert action
+        joined = gate.continuation(action)
+        if action["action"] == "draft" or action.get("intent") == "route":
+            assert joined == {
+                "action": "draft",
+                "request": request,
+                "text": text + " " + second,
+                "routing": "yes",
+                "joined": "yes",
+            }
+        else:
+            assert joined == action
+        gate.arm(joined.get("token", ""))
+        release.set()
+        assert bridge.worker
+        bridge.worker.join(2)
+    assert not replies and not gate.token
+    gate.arm("", "new", "Next question")
+    assert not gate.resolved({"request": request})
+    assert gate.pending == "new"
+
+
+def test_bad_sidebar_uses_manual_fallback_only():
+    replies: list[dict[str, str]] = []
+    bridge = Bridge(0, replies.append, T3Resolver(1234, {}, []))
+    request = bridge.start({"intent": "route", "text": "Is this chat busy?"})["request"]
+    bridge.receive(
+        {
+            "request": request,
+            "document": "doc",
+            "context": CONTEXT,
+            "unavailable": True,
+            "rows": [],
+        }
+    )
+    assert replies[0]["action"] == "draft" and "token" not in replies[0]
+    assert not bridge.worker

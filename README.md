@@ -315,15 +315,27 @@ want remote classification to stay off after removing the ports.
   unfamiliar control can still be mistaken for ordinary dictation. Model-routed
   drafts and uncertain control phrases stay manual, including after more
   dictation is appended. Look for the MAN badge. Review the whole draft
-  and say “Send it” or “Discard draft”. Speak to interrupt or say “Wait”.
+  and say “Send it” or “Discard draft”.
+- If you continue speaking while classification is pending, Dexter ignores
+  the model reply. The native host keeps the first sentence in memory and
+  joins it with your next dictated sentence in order as one manual draft.
+  A second conversational request during this interval also counts as text.
+  Exact commands still take precedence. Say “Wait” or “Cancel” to abandon
+  the pending sentence. “Discard draft” still discards an owned draft.
+  Chrome allows up to 35 seconds for the continuation after speech starts.
+  If the composer can no longer be verified, check the badge, return to T3
+  and repeat the full dictation. Subsequent text may be held for review
+  to prevent a partial automatic send.
 - The request has a four-second inference deadline and a 12-token output
   limit. For a timeout, invalid answer, busy resolver or unavailable server,
   Dexter keeps the original speech as a manual draft only if the focused T3
-  document, location, sidebar identities, panels and composer still match.
-  Hover over the badge for the reason. Cancellation or a stale reply prevents
-  insertion. Status ticks invalidate selections and status answers but leave
-  dictation, help and panel requests alone. A hidden
-  sidebar limits status and history. A different app would need its own
+  document, location, navigation entry and unedited composer still match.
+  An oversized or unreadable sidebar also falls back to manual dictation.
+  Changes to unrelated rows do not block a draft. Selection and status
+  replies still require matching rows and activity. A hidden sidebar limits
+  status and history. A dialog, lost focus, changed editor or stale request
+  can prevent insertion entirely. Hover over the badge for the reason.
+  A different app would need its own
   resolver, browser context checks and execution policy.
 
 To supply examples, optionally create `~/.config/dexter/intent-examples.json`
@@ -345,7 +357,7 @@ With the server above running, use a clean checkout and run
 uv run --locked python evaluation/run.py 8091 evaluation/trial.txt \
   evaluation/held-out.txt evaluation/final.txt evaluation/regression.txt \
   evaluation/fresh.txt evaluation/blind.txt evaluation/paraphrases.txt \
-  evaluation/validation.txt
+  evaluation/validation.txt evaluation/mixed.txt evaluation/continuation.txt
 ```
 
 Stop the server afterwards. The runner uses synthetic text, a fixed sidebar
@@ -355,7 +367,7 @@ A correct single suggestion counts as a title match, multiple options count
 as clarification. Timings exclude speech recognition, Chrome and confirmation.
 The runner enables automatic sending and counts tokens issued for controls
 and dictation separately. It never sends anything. Help is open for dismissal
-cases. The first seven sets informed development. The validation set was
+cases. The first nine sets informed development. The continuation set was
 reserved for this revision. Use new examples for future blind tests.
 
 ## Target session

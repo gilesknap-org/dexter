@@ -535,6 +535,7 @@ function sidebar(b = busyBrowser(), status = "Input") {
   const messages = [],
     clicks = [];
   const c = b.context;
+  c.AbortController = AbortController;
   c.port = { postMessage: (m) => messages.push(m) };
   vm.runInContext("port=globalThis.port", c);
   b.editor.querySelector = () => null;
@@ -860,5 +861,87 @@ test("cancellation and stale context suppress fallback drafts", async () => {
     else await assert.rejects(reply);
     assert.equal(b.editor.value, change === "editor" ? "Edited" : "");
     assert.equal(b.sent(), 0);
+  }
+});
+
+test("continued speech supersedes model results and holds later text", async () => {
+  const b = sidebar();
+  b.setLabel("Send message");
+  const job = { request: "q", routing: "yes" };
+  await b.route({ ...job, action: "inspect" });
+  await b.route({ action: "continuing", request: "q" });
+  await b.route({ ...job, action: "showSidebar" });
+  b.rows.reverse();
+  b.rows[0].title = "Renamed";
+  await b.route({
+    ...job,
+    action: "draft",
+    joined: "yes",
+    text: "First sentence. Second sentence.",
+  });
+  await b.route({ ...job, action: "hideDetails" });
+  await b.route({ action: "draft", text: "Third.", token: "next" });
+  await b.route({ action: "autoSend", token: "next" });
+  assert.equal(b.editor.value, "First sentence. Second sentence. Third.");
+  assert.equal(b.sent(), 0);
+  assert.deepEqual(b.clicks, []);
+  await b.route({ action: "send" });
+  assert.equal(b.sent(), 1);
+});
+
+test("lost context blocks joining and any automatic send of remaining speech", async () => {
+  for (const reason of ["focus", "entry", "input", "dialog", "tab"]) {
+    const b = sidebar(),
+      job = { request: "q", routing: "yes" };
+    b.setLabel("Send message");
+    await b.route({ ...job, action: "inspect" });
+    await b.route({ action: "continuing", request: "q" });
+    const doc = b.context.document,
+      original = doc.querySelector;
+    if (reason === "focus") doc.hasFocus = () => false;
+    if (reason === "entry")
+      b.context.navigation = { currentEntry: { key: "new" } };
+    if (reason === "input") b.editor.input();
+    if (reason === "dialog")
+      doc.querySelector = (s) => (s.includes("dialog") ? {} : original(s));
+    if (reason === "tab") vm.runInContext("interrupt()", b.context);
+    const reply = b.route({
+      ...job,
+      action: "draft",
+      joined: "yes",
+      text: "Both",
+    });
+    if (reason === "tab") await reply;
+    else await assert.rejects(reply);
+    assert.equal(b.editor.value, "");
+    doc.hasFocus = () => true;
+    doc.querySelector = original;
+    await b.route({ action: "draft", text: "Third", token: "next" });
+    await b.route({ action: "autoSend", token: "next" });
+    assert.equal(b.sent(), 0);
+    assert.equal(b.badge(), "MAN");
+  }
+});
+
+test("unusable sidebar degrades to manual dictation only on a verified composer", async () => {
+  for (const reason of ["large", "layout", "size", "duplicate"]) {
+    const b = sidebar(),
+      job = { request: "q", routing: "yes" };
+    if (reason === "large") b.rows.push(...Array(101).fill(b.rows[0]));
+    if (reason === "layout") b.rows[0].querySelector = () => null;
+    if (reason === "size") b.rows[0].title = "x".repeat(33000);
+    if (reason === "duplicate") b.rows[1].dataset.sidebarRow = "one";
+    await b.route({ ...job, action: "inspect" });
+    assert.equal(b.messages[0].unavailable, true);
+    assert.equal(b.messages[0].rows.length, 0);
+    await b.route({
+      ...job,
+      action: "draft",
+      fallback: "Sidebar unavailable.",
+      text: "Original",
+    });
+    assert.equal(b.editor.value, "Original");
+    assert.equal(b.badge(), "MAN");
+    await assert.rejects(b.route({ action: "inspect", request: "ordinary" }));
   }
 });

@@ -48,119 +48,172 @@ function execute({
         (help?.dialog.open && !routing)
       )
         throw Error("Open local T3 first");
-      const nodes = [
-        ...document.querySelectorAll(
-          '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]',
-        ),
-      ].filter(enabled);
-      if ((!routing && !nodes.length) || nodes.length > 100)
-        throw Error("Show up to 100 sidebar threads");
-      const rows = nodes.map((node) => {
-        const label = node.getAttribute("aria-label");
-        const title = node.querySelector("span.text-start.text-sm")?.firstChild
-          ?.textContent;
-        if (!title || !(label === title || label.startsWith(title + ", ")))
-          throw Error("Unknown T3 sidebar layout");
-        const parts = label.slice(title.length + 2).split(", ");
-        const status = [
-          "Working",
-          "Goal",
-          "Setting up",
-          "Approval",
-          "Needs you",
-          "Limited",
-          "Request",
-          "Input",
-          "Waiting",
-          "Pending",
-          "Done",
-          "Failed",
-          "Ready",
-          "Stopped",
-          "Woke",
-          "Unsent draft",
-        ].includes(parts[0])
-          ? parts.shift()
-          : "";
-        return {
-          id: node.dataset.sidebarRow,
-          title,
-          project: parts.join(", "),
-          status,
-          age:
-            node.querySelector("span.tabular-nums")?.textContent.trim() || "",
-          current: node.getAttribute("aria-current") === "page",
-        };
-      });
-      // Only relative activity selection depends on the changing age labels.
       const prior = globalThis.dexterSnapshot;
-      const includeAge =
-        action === "inspect" ? recent === "yes" : prior?.includeAge;
-      function pressed(selector) {
-        const controls = [...document.querySelectorAll(selector)].filter(
-          enabled,
-        );
-        const state =
-          controls.length === 1 && controls[0].getAttribute("aria-pressed");
-        return state === "true" ? true : state === "false" ? false : null;
-      }
-      const context = routing
-        ? {
-            app: "T3",
-            sidebar: pressed('button[data-slot="sidebar-trigger"]'),
-            details: pressed(
-              'button[aria-label="Toggle thread details panel"]',
+      const entry = globalThis.navigation?.currentEntry?.key;
+      if (routing && action === "draft") {
+        // Draft ownership depends on the composer, never unrelated rows.
+        if (
+          !request ||
+          prior?.request !== request ||
+          prior.url !== location.href ||
+          prior.entry !== entry ||
+          prior.editor !== editor ||
+          prior.draft !== (editor ? read() : undefined) ||
+          prior.edited
+        )
+          throw Error("Draft changed. Repeat the full dictation.");
+        globalThis.dexterSnapshot = null;
+      } else {
+        let nodes = [],
+          rows = [],
+          unavailable = false;
+        try {
+          nodes = [
+            ...document.querySelectorAll(
+              '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]',
             ),
-            help: !!help?.dialog.open,
-            draft: !!(editor && read()),
+          ].filter(enabled);
+          if ((!routing && !nodes.length) || nodes.length > 100)
+            throw Error("Show up to 100 sidebar threads");
+          rows = nodes.map((node) => {
+            const label = node.getAttribute("aria-label");
+            const title = node.querySelector("span.text-start.text-sm")
+              ?.firstChild?.textContent;
+            if (!title || !(label === title || label.startsWith(title + ", ")))
+              throw Error("Unknown T3 sidebar layout");
+            const parts = label.slice(title.length + 2).split(", ");
+            const status = [
+              "Working",
+              "Goal",
+              "Setting up",
+              "Approval",
+              "Needs you",
+              "Limited",
+              "Request",
+              "Input",
+              "Waiting",
+              "Pending",
+              "Done",
+              "Failed",
+              "Ready",
+              "Stopped",
+              "Woke",
+              "Unsent draft",
+            ].includes(parts[0])
+              ? parts.shift()
+              : "";
+            return {
+              id: node.dataset.sidebarRow,
+              title,
+              project: parts.join(", "),
+              status,
+              age:
+                node.querySelector("span.tabular-nums")?.textContent.trim() ||
+                "",
+              current: node.getAttribute("aria-current") === "page",
+            };
+          });
+          if (
+            JSON.stringify(rows).length > 32000 ||
+            rows.some(
+              (r) =>
+                !r.id ||
+                Object.values(r).some(
+                  (v) => typeof v === "string" && v.length > 512,
+                ),
+            ) ||
+            new Set(rows.map((r) => r.id)).size !== rows.length ||
+            rows.filter((r) => r.current).length > 1
+          )
+            throw Error("Sidebar too large or ambiguous");
+        } catch (error) {
+          if (!routing || action !== "inspect") throw error;
+          rows = [];
+          unavailable = true;
+        }
+        // Only relative activity selection depends on the changing age labels.
+        const includeAge =
+          action === "inspect" ? recent === "yes" : prior?.includeAge;
+        function pressed(selector) {
+          const controls = [...document.querySelectorAll(selector)].filter(
+            enabled,
+          );
+          const state =
+            controls.length === 1 && controls[0].getAttribute("aria-pressed");
+          return state === "true" ? true : state === "false" ? false : null;
+        }
+        const context = routing
+          ? {
+              app: "T3",
+              sidebar: pressed('button[data-slot="sidebar-trigger"]'),
+              details: pressed(
+                'button[aria-label="Toggle thread details panel"]',
+              ),
+              help: !!help?.dialog.open,
+              draft: !!(editor && read()),
+            }
+          : undefined;
+        const snapshot = JSON.stringify([
+          location.href,
+          context,
+          globalThis.navigation?.currentEntry?.key,
+          rows.map(({ age, status, ...identity }) => identity),
+        ]);
+        const activity = JSON.stringify([
+          rows.map(({ age, status }) => (includeAge ? [age, status] : status)),
+        ]);
+        if (action === "inspect") {
+          const snapshotState = {
+            entry,
+            snapshot,
+            activity,
+            editor,
+            draft: routing && editor ? read() : undefined,
+            request,
+            includeAge,
+            url: location.href,
+          };
+          globalThis.dexterSnapshot = snapshotState;
+          if (routing && editor) {
+            globalThis.dexterEditGuard?.abort();
+            const guard = new AbortController();
+            globalThis.dexterEditGuard = guard;
+            editor.addEventListener(
+              "input",
+              () => {
+                snapshotState.edited = true;
+              },
+              { once: true, signal: guard.signal },
+            );
           }
-        : undefined;
-      const snapshot = JSON.stringify([
-        location.href,
-        context,
-        globalThis.navigation?.currentEntry?.key,
-        rows.map(({ age, status, ...identity }) => identity),
-      ]);
-      const activity = JSON.stringify([
-        rows.map(({ age, status }) => (includeAge ? [age, status] : status)),
-      ]);
-      if (action === "inspect") {
-        if (JSON.stringify(rows).length > 32000)
-          throw Error("Sidebar too large");
-        globalThis.dexterSnapshot = {
-          snapshot,
-          activity,
-          editor,
-          draft: routing && editor ? read() : undefined,
-          request,
-          includeAge,
-          url: location.href,
-        };
-        return { rows, context };
-      }
+          return { rows, context, unavailable };
+        }
 
-      const dependsOnActivity =
-        action === "notice" || action === "selectThread";
-      if (
-        !request ||
-        prior?.request !== request ||
-        prior.snapshot !== snapshot ||
-        (dependsOnActivity && prior.activity !== activity)
-      )
-        throw Error("Sidebar changed. Repeat command.");
-      if (
-        routing &&
-        (prior.editor !== editor ||
-          prior.draft !== (editor ? read() : undefined))
-      )
-        throw Error("Draft changed. Repeat command.");
-      if (action !== "notice") globalThis.dexterSnapshot = null;
-      if (action === "selectThread") {
-        const matches = nodes.filter((node) => node.dataset.sidebarRow === id);
-        if (matches.length !== 1) throw Error("Thread unavailable");
-        guardNavigation();
-        matches[0].click();
-        return;
+        const dependsOnActivity =
+          action === "notice" || action === "selectThread";
+        if (
+          !request ||
+          prior?.request !== request ||
+          prior.snapshot !== snapshot ||
+          (dependsOnActivity && prior.activity !== activity)
+        )
+          throw Error("Sidebar changed. Repeat command.");
+        if (
+          routing &&
+          (prior.editor !== editor ||
+            prior.draft !== (editor ? read() : undefined))
+        )
+          throw Error("Draft changed. Repeat command.");
+        if (action !== "notice") globalThis.dexterSnapshot = null;
+        if (action === "selectThread") {
+          const matches = nodes.filter(
+            (node) => node.dataset.sidebarRow === id,
+          );
+          if (matches.length !== 1) throw Error("Thread unavailable");
+          guardNavigation();
+          matches[0].click();
+          return;
+        }
       }
     }
     if (action === "closeHelp") {
@@ -580,6 +633,8 @@ let port;
 let pending;
 let waiting;
 let inspection;
+// Keep automatic submission off until a routed utterance has landed safely.
+let unresolved = false;
 let generation = 0;
 
 // A single timer in the native-connected worker. No independent page timer
@@ -724,6 +779,30 @@ function status(text, title) {
 }
 async function route(message) {
   const { action } = message;
+  if (action === "continuing") {
+    if (
+      inspection?.routing &&
+      inspection.request === message.request &&
+      Date.now() <= inspection.deadline
+    ) {
+      inspection.continuing = true;
+      inspection.deadline = Date.now() + 35000;
+      return status("MAN", "Continuing dictation. Say Wait to cancel.");
+    }
+    return status(
+      "?",
+      "Original composer unavailable. Repeat the full dictation.",
+    );
+  }
+  if (message.routing && action === "inspect") unresolved = true;
+  if (["hold", "cancel", "discard"].includes(action)) unresolved = false;
+  if (unresolved && action === "draft" && !message.routing)
+    message = {
+      ...message,
+      token: undefined,
+      manual: "yes",
+      fallback: "Previous speech may be missing.",
+    };
   if (action === "confirm") return decide(message.request);
   if (action === "dismiss") {
     if (!message.request) interrupt();
@@ -742,9 +821,13 @@ async function route(message) {
     (!source ||
       source.request !== message.request ||
       source.routing !== message.routing ||
+      (source.continuing && !message.joined) ||
       Date.now() > source.deadline)
-  )
+  ) {
+    if (message.joined)
+      status("?", "Original composer unavailable. Repeat the full dictation.");
     return;
+  }
   const scheduled = pending;
   if (action === "autoSend") pending = undefined;
   else interrupt();
@@ -845,6 +928,7 @@ async function dispatch(message, scheduled, { job, source }) {
       document: result.documentId,
       rows: result.result.rows,
       context: result.result.context,
+      unavailable: result.result.unavailable,
     });
     return;
   }
@@ -858,6 +942,7 @@ async function dispatch(message, scheduled, { job, source }) {
     } else if (result.result?.clicked) sent();
     else throw Error("Draft no longer available");
   }
+  if (source?.routing || result.result?.manual) unresolved = false;
   if (action === "draft" && result.result?.manual) {
     return status(
       "MAN",

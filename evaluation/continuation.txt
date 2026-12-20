@@ -1,0 +1,30 @@
+natural
+current Can you tell me if this conversation is active?
+input Do any of the chats need a response from me?
+working Are any of the threads busy at the moment?
+showDetails Let me see the details of the current thread
+hideDetails Get this details pane out of the way
+showSidebar Bring the sidebar up again for me
+hideSidebar Please collapse the thread list
+back I'd like to get back to where I was
+window Go to that conversation about window navigation
+voice Switch to the Dexter voice control chat please
+help Can you remind me what I can say to Dexter?
+closeHelp Could you close that help screen?
+dictation
+draft What does the validation function do with an empty array?
+draft Can you check the documentation on error handling?
+draft I think this needs a test for a missing directory
+draft Are the jobs recorded correctly in the log?
+draft Make the retry count configurable
+draft Where is the previous branch referenced in the code?
+draft Tell me how you would handle an interrupted upload
+draft Review the details of the error message before editing
+draft Go back to the earlier implementation and keep the tests
+draft Restore the old behaviour of the settings panel
+draft Show the sidebar only if the window is wide enough
+draft Explain the difference between the two data models
+draft List the most expensive operations in this function
+draft The response should include a stable identifier
+draft Please check the tests too
+draft Run the format checks and report any failures
