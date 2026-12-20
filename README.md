@@ -23,6 +23,11 @@ chrome directory, then pin Dexter. The extension requests HTTP and HTTPS page
 access to support scrolling and Vimium. The T3 integration currently targets
 http://127.0.0.1:3773 and the English T3 interface.
 
+After changes to the Chrome extension, open chrome://extensions with Developer
+mode enabled and click the circular reload arrow on the Dexter card. Return to
+your T3 tab and start Dexter again. Hover over the badge to check the running
+version. The toolbar icon alone only restarts the Python listener.
+
 Click the extension to start. ZZ waits for “Hey Dexter”, ON accepts speech,
 and ? indicates a problem (hover for details). You can also say “Hey Dexter, scroll up” in one breath. Pause after each command.
 “Dexter, go to sleep” suspends routing. Click again to release the microphone.

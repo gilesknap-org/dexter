@@ -24,6 +24,7 @@ function browser(label = "Send message") {
   };
   const context = vm.createContext({
     chrome: {
+      runtime: { getManifest: () => ({ version: "0.1.1" }) },
       tabs: { onActivated: { addListener() {} } },
       windows: { onFocusChanged: { addListener() {} } },
       action: { onClicked: { addListener() {} } },

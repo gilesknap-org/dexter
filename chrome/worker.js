@@ -140,7 +140,9 @@ chrome.windows.onFocusChanged.addListener(interrupt);
 
 function status(text, title) {
   chrome.action.setBadgeText({ text });
-  chrome.action.setTitle({ title });
+  chrome.action.setTitle({
+    title: `Dexter ${chrome.runtime.getManifest().version} — ${title}`,
+  });
 }
 async function route(message) {
   const { action } = message;
