@@ -176,3 +176,14 @@ def test_speech_interrupts_busy_wait_without_an_auto_send_token():
     assert gate.update(True) == {"action": "speech"}
     assert not busy.is_set()
     assert gate.update(True) is None
+
+
+def test_tab_key_is_distinct_from_browser_tabs_and_dictation():
+    r = Router()
+    assert r.route("Tab") is None
+    r.route("Hey Dexter")
+    assert r.route("Tab.") == {"action": "tabKey"}
+    assert r.route("Next tab") == {"action": "nextTab"}
+    assert r.route("Previous tab") == {"action": "prevTab"}
+    prompt = "Explain what the tab key does"
+    assert r.route(prompt) == {"action": "draft", "text": prompt}

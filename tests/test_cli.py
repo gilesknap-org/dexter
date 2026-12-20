@@ -34,3 +34,31 @@ def test_native_preference_survives_restart(tmp_path: "Path"):
             listen.return_value = iter(["Hey Dexter"])
             cli.main(["chrome-extension://test/"])
             assert emit.call_args.args[0]["automatic"] == expected
+
+
+def test_one_unmodified_tab_from_chrome():
+    import io
+    import struct
+    from threading import Event
+    from unittest.mock import MagicMock, call, patch
+
+    from evdev import ecodes
+
+    from dexter import __main__ as cli
+
+    message = b'"\\t"'
+    stream = io.BytesIO(struct.pack("=I", len(message)) + message)
+    device = MagicMock()
+    with (
+        patch("evdev.UInput") as uinput,
+        patch.object(cli.sys, "stdin", buffer=stream),
+        patch.object(cli.os, "kill"),
+    ):
+        uinput.return_value.__enter__.return_value = device
+        cli.keyboard(Event())
+    assert device.method_calls == [
+        call.write(ecodes.EV_KEY, ecodes.KEY_TAB, 1),
+        call.syn(),
+        call.write(ecodes.EV_KEY, ecodes.KEY_TAB, 0),
+        call.syn(),
+    ]

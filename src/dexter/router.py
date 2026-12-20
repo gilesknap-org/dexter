@@ -73,6 +73,7 @@ GROUPS = {
         "diff": ("show changes", "toggle diff"),
     },
     "Chrome and Vimium": {
+        "tabKey": ("tab", "press tab", "hit tab"),
         "up": ("scroll up",),
         "down": ("scroll down",),
         "nextTab": ("next tab",),
