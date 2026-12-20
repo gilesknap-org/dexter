@@ -27,7 +27,7 @@ if ! timeout -k 5 45 dbus-run-session -- bash -eu -c '
     gnome-terminal --window --title="Dexter terminal" -- sleep 40
     gnome-terminal --window --title="Dexter terminal" -- sleep 40
     WAYLAND_DEBUG=client node probe.cjs
-' 2>"$HOME/session.log"; then
+' </dev/null 2>"$HOME/session.log"; then
     grep -E "wl_keyboard|wl_seat.*capabilities" "$HOME/chrome.log" | tail -n 10
     tail -n 40 "$HOME/shell.log"
     exit 1
