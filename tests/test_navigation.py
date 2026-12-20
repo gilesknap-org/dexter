@@ -46,6 +46,8 @@ def test_router():
         ("Show me my thread list, please.", "showSidebar"),
         ("Open the left hand sidepanel", "showSidebar"),
         ("Show the left-hand side pane", "showSidebar"),
+        ("Show the lefthand side panel", "showSidebar"),
+        ("Close the righthand sidebar", "hideRightPanel"),
         ("Show the right hand side bar", "showRightPanel"),
         ("Close the left-hand panel", "hideSidebar"),
         ("Collapse the sidebar", "hideSidebar"),

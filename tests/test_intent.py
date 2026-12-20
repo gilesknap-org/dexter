@@ -29,6 +29,8 @@ CONTEXT = {
     ("text", "target"),
     [
         ("Reveal the left-hand side pane", "showSidebar"),
+        ("Reveal the lefthand side panel", "showSidebar"),
+        ("Reveal the righthand sidebar", "showRightPanel"),
         ("Restore the left hand sidepanel", "showSidebar"),
         ("Reveal the right hand side bar", "showRightPanel"),
         ("Restore the left side panel", "showSidebar"),

@@ -27,7 +27,7 @@ PANEL_VERBS = {
 def directional_names(side: str) -> tuple[str, ...]:
     return tuple(
         f"{prefix} {name}"
-        for prefix in (side, f"{side} hand")
+        for prefix in (side, f"{side} hand", f"{side}hand")
         for name in (
             "panel",
             "pane",
