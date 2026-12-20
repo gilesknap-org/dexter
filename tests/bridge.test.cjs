@@ -815,8 +815,14 @@ test("Panel toggles need a unique control but no state", async () => {
   const b = sidebar();
   const buttons = b.selectors['button[data-slot="sidebar-trigger"]'];
   buttons[0].pressed = null;
-  await assert.rejects(b.route({ action: "showSidebar" }), /Unknown panel state/);
-  await assert.rejects(b.route({ action: "hideSidebar" }), /Unknown panel state/);
+  await assert.rejects(
+    b.route({ action: "showSidebar" }),
+    /Unknown panel state/,
+  );
+  await assert.rejects(
+    b.route({ action: "hideSidebar" }),
+    /Unknown panel state/,
+  );
   await b.route({ action: "toggleSidebar" });
   buttons.push({ ...buttons[0] });
   await assert.rejects(b.route({ action: "toggleSidebar" }), /ambiguous/);
@@ -824,9 +830,16 @@ test("Panel toggles need a unique control but no state", async () => {
 });
 test("Panel commands use aria-expanded when aria-pressed is absent", async () => {
   const b = sidebar();
-  const [button] = b.selectors['button[aria-label="Toggle thread details panel"]'];
-  button.getAttribute = (attr) => attr === "aria-expanded" ? button.pressed : null;
-  for (const action of ["hideDetails", "showDetails", "showDetails", "hideDetails"])
+  const [button] =
+    b.selectors['button[aria-label="Toggle thread details panel"]'];
+  button.getAttribute = (attr) =>
+    attr === "aria-expanded" ? button.pressed : null;
+  for (const action of [
+    "hideDetails",
+    "showDetails",
+    "showDetails",
+    "hideDetails",
+  ])
     await b.route({ action });
   assert.deepEqual(b.clicks, ["details", "details"]);
 });

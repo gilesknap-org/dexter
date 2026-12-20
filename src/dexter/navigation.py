@@ -55,6 +55,8 @@ PANELS = {
         for alias in aliases
         for article in ("", "the ", "my ")
         for noun in names
+        # Keep legacy bare forms, but leave “show me the details” to dictation.
+        if noun != "details" or (alias == verb and article != "my ")
     )
     for panel, names in PANEL_NAMES.items()
     for verb, aliases in PANEL_VERBS.items()

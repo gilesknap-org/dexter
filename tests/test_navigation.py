@@ -67,6 +67,11 @@ def test_panel_commands(phrase: str, action: str):
         "Please show me the thread list in the docs",
         "Hide the right panel and send it",
         "Toggle the panel",
+        "Show me the details",
+        "Open the details",
+        "Expand the details",
+        "Close the details",
+        "Show my details",
         "Close the thread",
     ],
 )
