@@ -793,6 +793,7 @@ function sidebar(b = busyBrowser(), status = "Input") {
     '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]':
       rows,
     'button[data-slot="sidebar-trigger"]': [button("sidebar")],
+    "button[data-right-panel-toggle]": [button("right")],
     'button[aria-label="Toggle thread details panel"]': [button("details")],
     '[data-app-sidebar] button[aria-label="New thread"]': [button("new")],
   };
@@ -811,6 +812,29 @@ test("T3 panel state and new thread use scoped controls", async () => {
   ])
     await b.route({ action });
   assert.deepEqual(b.clicks, ["sidebar", "sidebar", "details", "new"]);
+});
+test("The workspace panel is independent of sidebar and thread details", async () => {
+  const b = sidebar();
+  for (const action of ["hideRightPanel", "showRightPanel", "showRightPanel"])
+    await b.route({ action });
+  const job = { routing: "yes", request: "q" };
+  await b.route({ ...job, action: "inspect" });
+  const { sidebar: left, rightPanel, details } = b.messages[0].context;
+  assert.deepEqual([left, rightPanel, details], [false, true, false]);
+  await b.route({ ...job, action: "hideRightPanel" });
+  await b.route({ action: "toggleRightPanel" });
+  assert.deepEqual(b.clicks, ["right", "right", "right"]);
+});
+test("A workspace panel change invalidates a pending hybrid command", async () => {
+  const b = sidebar();
+  const job = { routing: "yes", request: "q" };
+  await b.route({ ...job, action: "inspect" });
+  b.selectors["button[data-right-panel-toggle]"][0].pressed = "true";
+  await assert.rejects(
+    b.route({ ...job, action: "showDetails" }),
+    /Sidebar changed/,
+  );
+  assert.deepEqual(b.clicks, []);
 });
 test("Panel toggles need a unique control but no state", async () => {
   const b = sidebar();

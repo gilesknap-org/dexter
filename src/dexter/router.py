@@ -393,8 +393,8 @@ def uncertain_control(key: str) -> bool:
     """Catch control vocabulary even when the request grammar missed it."""
     return bool(
         re.search(
-            r"\b(?:t3|side ?bar|panels?|panes?|details?|threads?|chats?|agents?|"
-            r"conversations?|help|phrases?|commands?|back|forward|switch|jump|"
+            r"\b(?:t3|side ?bar|sidepanel|panels?|panes?|details?|threads?|chats?|"
+            r"agents?|conversations?|help|phrases?|commands?|back|forward|switch|jump|"
             r"navigate|return|restore|busy|running|approvals?|input|reply|"
             r"attention|jobs?)\b",
             key,

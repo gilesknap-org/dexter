@@ -22,19 +22,35 @@ PANEL_VERBS = {
     "hide": ("hide", "close", "collapse", "dismiss", "shut", "put away"),
     "toggle": ("toggle",),
 }
+
+
+def directional_names(side: str) -> tuple[str, ...]:
+    nouns = (
+        "panel",
+        "pane",
+        "sidebar",
+        "side bar",
+        "side panel",
+        "side pane",
+        "sidepanel",
+    )
+    return tuple(
+        phrase
+        for name in nouns
+        for phrase in (
+            f"{side} {name}",
+            f"{side} hand {name}",
+            f"{side}hand {name}",
+            f"{name} on the {side}",
+        )
+    )
+
+
 PANEL_NAMES = {
     "Sidebar": (
         "sidebar",
         "side bar",
-        "side panel",
-        "sidepanel",
-        "side pane",
-        "left panel",
-        "left pane",
-        "left sidebar",
-        "left side bar",
-        "left side panel",
-        "left hand panel",
+        *directional_names("left"),
         "thread list",
         "list of threads",
     ),
@@ -45,12 +61,14 @@ PANEL_NAMES = {
         "thread details panel",
         "details pane",
         "thread details pane",
-        "right panel",
-        "right pane",
-        "right sidebar",
-        "right side bar",
-        "right side panel",
-        "right hand panel",
+    ),
+    "RightPanel": (
+        "side panel",
+        "sidepanel",
+        "side pane",
+        "workspace panel",
+        "workspace pane",
+        *directional_names("right"),
     ),
 }
 PANELS = {
@@ -626,12 +644,15 @@ def routing_context(value: object) -> dict[str, Any]:
         or any(type(value.get(k)) is not bool for k in ("draft", "help"))
     ):
         raise ValueError
-    for name in ("sidebar", "details"):
+    for name in ("sidebar", "rightPanel", "details"):
         if name not in value or (
             value[name] is not None and type(value[name]) is not bool
         ):
             raise ValueError
-    return {k: value[k] for k in ("app", "draft", "help", "sidebar", "details")}
+    return {
+        k: value[k]
+        for k in ("app", "draft", "help", "sidebar", "rightPanel", "details")
+    }
 
 
 class Bridge:

@@ -15,7 +15,52 @@ ROWS = [
     Row("a", "Window navigation", "Dexter", "Working", "1m", True),
     Row("b", "Window navigation", "Audio", "Input", "3m", False),
 ]
-CONTEXT = {"app": "T3", "sidebar": True, "details": False, "help": False, "draft": True}
+CONTEXT = {
+    "app": "T3",
+    "sidebar": True,
+    "rightPanel": None,
+    "details": False,
+    "help": False,
+    "draft": True,
+}
+
+
+@pytest.mark.parametrize(
+    ("text", "target"),
+    [
+        ("Reveal the side panel on the left", "showSidebar"),
+        ("Tuck the sidebar on the right away", "hideRightPanel"),
+        ("Reveal the left-hand side pane", "showSidebar"),
+        ("Reveal the lefthand side panel", "showSidebar"),
+        ("Reveal the righthand sidebar", "showRightPanel"),
+        ("Restore the left hand sidepanel", "showSidebar"),
+        ("Reveal the right hand side bar", "showRightPanel"),
+        ("Restore the left side panel", "showSidebar"),
+        ("Reveal the left-hand side panel", "showSidebar"),
+        ("Tuck the side bar away", "hideSidebar"),
+        ("Reveal my right sidebar", "showRightPanel"),
+        ("Get the side panel out of my way", "hideRightPanel"),
+        ("Restore my sidepanel", "showRightPanel"),
+        ("Please reveal the workspace panel", "showRightPanel"),
+        ("Tuck the side pane away", "hideRightPanel"),
+        ("Restore the details panel", "showDetails"),
+    ],
+)
+def test_hybrid_panel_targets(text: str, target: str):
+    command = Router(awake=True, hybrid=True).route(text)
+    assert command and command.get("intent") == "route"
+    assert eligible(text, False) == ["draft", target]
+    with patch("dexter.intent.completion", return_value=target):
+        resolver = T3Resolver(1234, {}, [])
+        assert resolver.resolve(command, CONTEXT, ROWS, Navigator()) == {
+            "action": target
+        }
+
+
+def test_mixed_panels_stay_dictation():
+    assert eligible("Reveal the right hand thread list", False) == ["draft"]
+    assert eligible("Restore the left panel on the right", False) == ["draft"]
+    assert eligible("Restore the sidebar and the side panel", False) == ["draft"]
 
 
 def test_fast_paths():
@@ -107,6 +152,9 @@ def test_private_context_and_choices():
     assert result["action"] == "notice" and nav.choices == ROWS
     payload = json.dumps(model.call_args.args[1])
     assert "private" not in payload and "previous chat please" in payload
+    assert "rightPanel" in payload
+    with pytest.raises(ValueError):
+        resolver.resolve(command, {**CONTEXT, "rightPanel": "true"}, ROWS, nav)
     assert "recent" in payload and "Window navigation" in payload
     with pytest.raises(ValueError):
         resolver.resolve(command, {**CONTEXT, "app": "other"}, ROWS, nav)

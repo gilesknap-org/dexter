@@ -214,11 +214,13 @@ Wake Dexter in a focused English T3 tab. Pause between requests. The Chrome
 worker reads the rendered sidebar on demand, so a busy coding agent need
 not answer or run a tool. Try these requests.
 
-- “Open the side panel”, “collapse the left sidebar” or “show me the thread
-  list”. An unqualified side panel means the left sidebar.
-- “Bring up thread details” or “close the right side panel” targets thread
-  details, separate from T3’s workspace panel. Both sides accept open, close,
-  show, hide and toggle. Try “Could you please open the sidebar for me?”
+- “Open the sidebar”, “collapse the left panel” or “show me the thread
+  list” controls the left sidebar.
+- “Open the side panel”, “close the right sidebar” or “toggle the workspace
+  panel” controls the right workspace panel. “Side pane” works too.
+- “Bring up thread details” or “hide the details panel” controls thread
+  details. All three controls accept open, close, show, hide and toggle.
+  Try “Could you please open the side panel for me?”
   Commands must match the whole utterance. Use “dictate literally” to type
   a command. If T3 exposes no panel state, only toggle works.
 - “Open a new thread”. New thread clicks T3's main sidebar button and uses its
@@ -390,8 +392,8 @@ want remote classification to stay off after removing the ports.
   contents, audio, URLs or thread IDs go to the model. Simulation prints
   the routing request without browser context or inference.
 - Grammar and Python limit replies to draft, clarification, visible title
-  suggestions, history, status, sidebar, details and voice help. Say
-  “Choose thread one” to accept a suggested match. Even a single model
+  suggestions, history, status, sidebar, workspace panel, details and voice help.
+  Say “Choose thread one” to accept a suggested match. Even a single model
   nomination needs confirmation. Panel toggles require the word “toggle”.
   The classifier can dismiss voice help only when it is open. It cannot
   send, discard, approve, change settings or issue shortcuts.
