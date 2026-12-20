@@ -125,6 +125,7 @@ class Router:
         groups = {"Listening": [wake, [self.sleep]]}
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
+        groups["T3 prompts"].append(["Dictate literally … (manual send)"])
         groups["T3 navigation"].extend(
             [list(v[:1]) for v in navigation.COMMANDS.values()]
         )
@@ -174,6 +175,12 @@ class Router:
         key = normalize(text)
         if response := self.shortcuts.speech(key):
             return response
+        if self.awake and (
+            literal := re.match(
+                r"^\s*dictate\s+literally\b[,:.?!]?\s+(.+)", text, re.I | re.S
+            )
+        ):
+            return {"action": "draft", "text": literal[1].strip()}
         if key == normalize(self.sleep):
             self.awake = False
             return {"action": "sleep"}
@@ -212,7 +219,12 @@ class Router:
             return {"action": "unknown"}
         if local := navigation.request(key):
             return local
-        if self.classify and len(text) <= 160 and candidate(key):
+        if (
+            self.classify
+            and len(text) <= 160
+            and not re.search(r"\bthreads?\b", key)
+            and candidate(key)
+        ):
             action = self.classify(text)
             if action in ACTIONS:
                 return {"action": action}

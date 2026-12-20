@@ -566,7 +566,8 @@ function sidebar(b = busyBrowser()) {
       querySelector(selector) {
         if (selector === "span.text-start.text-sm")
           return { firstChild: { textContent: this.title } };
-        if (selector === "span.tabular-nums") return { textContent: "2m" };
+        if (selector === "span.tabular-nums")
+          return { textContent: this.age ?? "2m" };
         return null;
       },
     };
@@ -714,4 +715,20 @@ test("delayed navigation cannot bypass focus or cancel a newer pending send", as
   assert.deepEqual(b.clicks, []);
   assert.equal(b.sent(), 0);
   await b.route({ action: "hold" });
+});
+
+test("age ticks only invalidate activity-dependent selections", async () => {
+  const b = sidebar();
+  const select = () =>
+    b.route({ action: "selectThread", request: "q", id: "two" });
+  await b.route({ action: "inspect", request: "q" });
+  b.rows[1].age = "3m";
+  await select();
+  await b.route({ action: "inspect", request: "q", recent: "yes" });
+  b.rows[1].age = "4m";
+  await assert.rejects(select(), /Sidebar changed/);
+  await b.route({ action: "inspect", request: "q" });
+  b.rows[1].dataset.sidebarRow = "other";
+  await assert.rejects(select(), /Sidebar changed/);
+  assert.deepEqual(b.clicks, ["two"]);
 });

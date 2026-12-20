@@ -25,7 +25,13 @@ PANELS = {
 }
 COMMANDS = {
     **PANELS,
-    "newThread": ("new thread", "start a new thread", "create a new thread"),
+    "newThread": (
+        "new thread",
+        "open new thread",
+        "open a new thread",
+        "start a new thread",
+        "create a new thread",
+    ),
     "back": ("go back", "go back a thread", "last visited thread"),
     "forward": ("go forward", "go forward a thread"),
     "recent": ("most recent thread", "most recently active thread"),
@@ -36,15 +42,15 @@ COMMANDS = {
     ),
     "working": (
         "which threads are busy",
-        "what is running",
-        "what s running",
+        "what is running in t3",
+        "what s running in t3",
         "which threads are running",
         "what threads are busy",
     ),
     "input": (
         "which threads need input",
         "which threads are waiting for me",
-        "what needs my attention",
+        "what needs my attention in t3",
         "which threads are awaiting input",
     ),
 }
@@ -63,31 +69,41 @@ def request(key: str) -> Message | None:
             )
     if re.fullmatch(r"choose thread (one|two|three|four|five|[1-5])", phrase):
         return {"action": "inspect", "intent": phrase}
-    match = re.fullmatch(
-        r"(?:switch to|jump to|take me (?:back )?to|go (?:back )?to|bring up"
-        r"|open|show me) "
-        r"(?:the )?(?:t3 )?(?:thread (?:called |named )?(.+)|(.+?) (?:t3 )?thread"
-        r"|one (about .+|where .+|working on .+))",
+    move = re.fullmatch(
+        r"(switch to|jump to|take me (?:back )?to|go (?:back )?to|bring up"
+        r"|open|show me) (?:the )?(.+)",
         phrase,
     )
-    if match:
-        target = match[1] or match[2] or match[3]
-        if phrase.startswith("show me ") and match[2]:
-            return None
-        if (
-            phrase.startswith(("show me ", "open "))
-            and match[1]
-            and not re.search(
-                r"\bthread (?:about|named|called|where|working on) ", phrase
-            )
-        ):
-            return None
+    if not move:
+        return None
+    verb, subject = move.groups()
+    # A suffix such as "worker thread" commonly refers to code. Require
+    # explicit T3 context here, except for established relative commands.
+    suffix = re.fullmatch(r"(t3 )?(.+?)( t3)? thread", subject)
+    if suffix and not subject.startswith(("thread ", "t3 thread ")):
+        target = suffix[2]
         if target in ("next", "previous"):
             return {"action": target}
         if target in ("most recent", "most recently active", "latest", "last active"):
             return {"action": "inspect", "intent": "recent"}
-        return {"action": "inspect", "intent": "find", "target": target}
-    return None
+        if not (suffix[1] or suffix[3]):
+            return None
+    else:
+        match = re.fullmatch(r"(t3 )?thread (called |named )?(.+)", subject)
+        if not match:
+            return None
+        target = match[3]
+        if not match[1] and not match[2] and verb in ("show me", "open"):
+            if not target.startswith(("about ", "where ", "working on ")):
+                return None
+        if match[2]:
+            return {
+                "action": "inspect",
+                "intent": "find",
+                "target": target,
+                "named": "yes",
+            }
+    return {"action": "inspect", "intent": "find", "target": target}
 
 
 @dataclass(frozen=True)
@@ -236,10 +252,19 @@ class Navigator:
             )
         if intent in ("back", "forward"):
             index = self.cursor + (-1 if intent == "back" else 1)
-            if current and 0 <= index < len(self.history):
-                matches = [r for r in rows if r.id == self.history[index]]
-                if matches:
-                    self.expected = index
+            if not current:
+                return notice("Show the current thread in the sidebar to use history.")
+            if not 0 <= index < len(self.history):
+                return notice(
+                    f"No {intent} history in this tab. Switch threads by name first."
+                )
+            matches = [r for r in rows if r.id == self.history[index]]
+            if matches:
+                self.expected = index
+            else:
+                return notice(
+                    "History target hidden. Expand its project and try again."
+                )
         elif intent == "recent":
             ages = [r.minutes for r in rows if not r.current and r.minutes is not None]
             if ages:
@@ -256,9 +281,13 @@ class Navigator:
                 matches = [r for r in rows if (r.id, r.name) == (pick.id, pick.name)]
         elif intent == "find":
             target = command["target"]
-            matches = [r for r in rows if target in (words(r.title), words(r.name))]
+            literal = target
+            if not command.get("named"):
+                literal = re.sub(r"^(?:about|where|working on) ", "", target)
+                confirm = literal != target
+            matches = [r for r in rows if literal in (words(r.title), words(r.name))]
             if not matches:
-                matches = [r for r in rows if f" {target} " in f" {words(r.name)} "]
+                matches = [r for r in rows if f" {literal} " in f" {words(r.name)} "]
                 confirm = True
             if not matches and self.port:
                 matches = asyncio.run(
@@ -294,6 +323,8 @@ class Bridge:
         token = secrets.token_hex(12)
         self.pending = {**command, "request": token}
         message = {"action": "inspect", "request": token}
+        if command["intent"] == "recent":
+            message["recent"] = "yes"
         if command["intent"].startswith("choose thread "):
             message["choice"] = self.choice_request or "expired"
         return message

@@ -159,12 +159,14 @@ worker reads the rendered sidebar on demand, so a busy coding agent need
 not answer or run a tool. Try these requests.
 
 - “Show the sidebar”, “hide thread details”, “toggle the sidebar” or
-  “new thread”. New thread clicks T3's main sidebar button and uses its
+  “open a new thread”. New thread clicks T3's main sidebar button and uses its
   configured default project behaviour.
-- “Switch to the Release thread” or “switch to thread Speech in Dexter”.
+- “Switch to the Release T3 thread” or “switch to thread Speech in Dexter”.
   The latter includes the displayed project name.
-- “Take me back to the one about microphone latency” uses the optional
-  local model below when literal matching can't find a thread.
+- “Take me back to the thread about microphone latency” searches for
+  “microphone latency”. If that fails, the optional local model sees the
+  full description, including “about”. Descriptions require a numbered
+  choice even when just one row matches.
 - “Most recently active thread” picks the shortest displayed age among
   other rows. “Go back” and “go forward” follow up to 50 active threads
   observed during sidebar requests in this document. A manual visit between
@@ -173,8 +175,17 @@ not answer or run a tool. Try these requests.
   “Which threads need input?” looks for Input, Approval and Needs you.
   Waiting alone doesn't establish that a human must act.
 
-A shortcut confirmation takes priority. While it is open, saying a navigation
-command cancels the shortcut and consumes that utterance. Repeat the command
+Say “switch to the thread called main” for a title that sounds like code.
+“Switch to the main thread”, “what is running?” and “show me the one where
+the tests fail” remain ordinary prompts. To dictate an exact command, say
+**“Dictate literally, open a new thread”**. Dexter puts “open a new thread”
+in the composer without classifying it or arming automatic submission for
+that utterance. Say “send it” separately. The normal auto-send preference
+still applies to subsequent dictation.
+
+A shortcut confirmation takes priority, including over literal dictation.
+While it is open, a navigation command cancels the shortcut and consumes
+that utterance. Repeat the command
 after the prompt closes. “Confirm” cannot choose a thread, and opening a
 shortcut prompt clears the displayed thread choices.
 
@@ -190,10 +201,14 @@ Opening a thread requires resolving visible composer text first. Navigation
 interrupts automatic and deferred submission. Switching while an attachment
 is being prepared is best avoided because attachment-only drafts may not
 be detectable. Dexter checks the document, URL, selected row and sidebar
-again before clicking. If the page changes, repeat the request.
+again before clicking. A change to relative age alone cancels a most-recent
+selection but leaves a named selection valid. If the sidebar changes,
+repeat the request.
 
-The selectors target T3 0.1.17. Expand the relevant projects first. Only
-rendered rows are available, up to 100 rows and a bounded snapshot size.
+The selectors were checked against the T3 0.1.17 client bundle. Live layout,
+control visibility and click behaviour still need verification.
+Expand the relevant projects first. Only rendered rows are available,
+up to 100 rows and a bounded snapshot size.
 Custom layouts, hidden fields, translated labels, and project names identical
 to status labels can affect results. Recent activity uses relative labels
 such as now, 2m, 1h, 3d and 1w and ignores unknown ages. Status reports are
@@ -219,6 +234,7 @@ mkdir -p ~/.config/dexter
 printf '8091\n' > ~/.config/dexter/llama-port
 ```
 
+The local model only suggests matches for unresolved thread requests.
 The port file disables optional Claude routing even if the port is invalid.
 Remove it and restart to disable local inference. Also remove the
 `use-claude` marker to keep remote classification off. Use a trusted local
@@ -282,7 +298,9 @@ Protect the file with mode 600. To opt in, run
 Dexter. Remove that marker and restart to disable. This applies to simulate
 and listen as well as Chrome.
 
-Exact commands and ordinary dictation stay local. Short phrases that resemble
+The local thread resolver never uses Claude. With Claude enabled and no
+`llama-port` file, exact commands, literal dictation and phrases containing
+“thread” or “threads” still stay local. Other short phrases that resemble
 navigation requests (up to 14 words and 160 characters) may be sent as text
 to Claude Haiku 5.5, including dictation that matches that pattern. Standard
 API charges apply. No audio, screenshots, page content or history are included.

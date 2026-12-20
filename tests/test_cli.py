@@ -62,3 +62,20 @@ def test_one_unmodified_tab_from_chrome():
         call.write(ecodes.EV_KEY, ecodes.KEY_TAB, 0),
         call.syn(),
     ]
+
+
+def test_local_port_disables_remote_classifier(tmp_path: Path):
+    from unittest.mock import patch
+
+    from dexter import __main__ as cli
+
+    (tmp_path / "use-claude").touch()
+    with (
+        patch.object(cli, "CONFIG", tmp_path),
+        patch.object(cli.sys, "stdin", []),
+        patch("dexter.claude.classifier") as remote,
+    ):
+        for port in ("8091", "https://example.org", ""):
+            (tmp_path / "llama-port").write_text(port)
+            cli.main(["simulate"])
+        remote.assert_not_called()

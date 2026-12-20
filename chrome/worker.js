@@ -11,6 +11,7 @@ function execute({
   id,
   choices,
   choice,
+  recent,
 }) {
   try {
     const active = globalThis.dexterPrompt;
@@ -380,17 +381,26 @@ function execute({
           current: node.getAttribute("aria-current") === "page",
         };
       });
+      // Only relative activity selection depends on the changing age labels.
+      const prior = globalThis.dexterSnapshot;
+      const includeAge =
+        action === "inspect" ? recent === "yes" : prior?.includeAge;
       const snapshot = JSON.stringify([
         location.href,
         globalThis.navigation?.currentEntry?.key,
-        rows,
+        includeAge ? rows : rows.map(({ age, ...identity }) => identity),
       ]);
       if (action === "inspect") {
-        if (snapshot.length > 32000) throw Error("Sidebar too large");
-        globalThis.dexterSnapshot = { snapshot, request, url: location.href };
+        if (JSON.stringify(rows).length > 32000)
+          throw Error("Sidebar too large");
+        globalThis.dexterSnapshot = {
+          snapshot,
+          request,
+          includeAge,
+          url: location.href,
+        };
         return { rows };
       }
-      const prior = globalThis.dexterSnapshot;
       globalThis.dexterSnapshot = null;
       if (!request || prior?.request !== request || prior.snapshot !== snapshot)
         throw Error("Sidebar changed. Repeat command.");

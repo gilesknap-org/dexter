@@ -33,7 +33,7 @@ def test_router():
     ):
         assert command(prompt) == {"action": "draft", "text": prompt}
     assert (
-        command("Take me back to the one about microphone latency")["target"]
+        command("Take me back to the thread about microphone latency")["target"]
         == "about microphone latency"
     )
     assert Router().route("new thread") is None
@@ -43,7 +43,8 @@ def test_context():
     nav = Navigator()
     rows = [A, B, C]
     assert (
-        nav.resolve(command("Switch to the Speech thread"), rows)["action"] == "notice"
+        nav.resolve(command("Switch to the Speech T3 thread"), rows)["action"]
+        == "notice"
     )
     assert nav.resolve(command("Choose thread two"), rows)["id"] == "3"
     assert nav.resolve(command("Switch to thread Speech in Dexter"), rows)["id"] == "2"
@@ -141,7 +142,7 @@ def test_shortcut_takes_precedence(phrase: str):
 def test_confirmation_is_not_a_thread_choice():
     router = Router(awake=True, automatic=True)
     nav = Navigator()
-    answer = nav.resolve(command("Switch to the Speech thread"), [A, B, C])
+    answer = nav.resolve(command("Switch to the Speech T3 thread"), [A, B, C])
     assert "choose" in answer["text"]
     assert router.route("Confirm") == {"action": "dismiss"}
     prompt = router.route("control w")
@@ -165,3 +166,88 @@ def test_navigation_help():
         "Choose thread one",
     ):
         assert phrase in phrases
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Switch to the main thread.",
+        "Take me to the worker thread",
+        "Jump to the UI thread",
+        "Bring up the render thread",
+        "What is running?",
+        "What's running?",
+        "Show me the one where the tests fail",
+    ],
+)
+def test_ambiguous_phrases_stay_local(text: str):
+    def unexpected(_: str) -> str:
+        raise AssertionError("remote classification")
+
+    router = Router(awake=True, classify=unexpected)
+    assert router.route(text) == {"action": "draft", "text": text}
+
+
+def test_explicit_context():
+    for phrase in ("Open new thread", "Please open a new thread"):
+        assert command(phrase) == {"action": "newThread"}
+    for phrase in (
+        "Switch to the main T3 thread",
+        "Switch to the T3 main thread",
+        "Switch to the thread called main",
+    ):
+        assert command(phrase)["target"] == "main"
+    assert command("What is running in T3?")["intent"] == "working"
+    assert command("Switch to the previous thread") == {"action": "previous"}
+
+
+def test_literal_dictation():
+    def unexpected(_: str) -> str:
+        raise AssertionError("remote classification")
+
+    router = Router(awake=True, automatic=True, classify=unexpected)
+    for text in (
+        "Send it!",
+        "Control W",
+        "Switch to thread called Speech",
+        "Please scroll down",
+        "Confirm",
+        "Dexter, go to sleep.",
+    ):
+        assert router.route("Dictate literally, " + text) == {
+            "action": "draft",
+            "text": text,
+        }
+    assert not Router().route("Dictate literally send it")
+    prompt = router.route("control w")
+    assert prompt
+    token = prompt["request"]
+    router.shortcuts.receive("shown:" + token)
+    assert router.route("Dictate literally Confirm") == {
+        "action": "dismiss",
+        "request": token,
+    }
+    assert router.shortcuts.receive("approve:" + token) is None
+
+
+@pytest.mark.parametrize("prefix", ["about", "where", "working on"])
+def test_descriptions_require_confirmation(prefix: str):
+    nav = Navigator()
+    result = nav.resolve(command(f"Take me to the thread {prefix} Speech"), [A, B])
+    assert "choose" in result["text"] and "Speech in Dexter" in result["text"]
+    assert nav.resolve(command("Choose thread one"), [A, B])["id"] == B.id
+    with patch("dexter.navigation.infer", return_value=[B]) as model:
+        nav.port = 8091
+        result = nav.resolve(command(f"Take me to the thread {prefix} voice"), [A, B])
+        model.assert_awaited_once_with(8091, f"{prefix} voice", [A, B])
+        assert result["action"] == "notice"
+
+
+def test_empty_history_and_recency():
+    nav = Navigator()
+    for direction in ("back", "forward"):
+        result = nav.resolve(command(f"Go {direction}"), [A, B])
+        assert f"No {direction} history" in result["text"]
+    bridge = Bridge(0, lambda _: None)
+    assert bridge.start(command("Most recent thread"))["recent"] == "yes"
+    assert "recent" not in bridge.start(command("Switch to thread Speech"))
