@@ -106,6 +106,11 @@ def eligible(text: str, help_open: bool) -> list[str]:
             r"list of (?:my )?(?:threads|chats|conversations)"
         ):
             targets.add("Sidebar")
+        # Keep contradictory directions out of the model's action choices.
+        if ("Sidebar" in targets and has("right|righthand")) or (
+            "RightPanel" in targets and has("left|lefthand")
+        ):
+            return ["draft"]
         if len(targets) == 1:
             return ["draft", verb + targets.pop()]
         if targets:

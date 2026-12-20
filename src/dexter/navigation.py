@@ -25,17 +25,23 @@ PANEL_VERBS = {
 
 
 def directional_names(side: str) -> tuple[str, ...]:
+    nouns = (
+        "panel",
+        "pane",
+        "sidebar",
+        "side bar",
+        "side panel",
+        "side pane",
+        "sidepanel",
+    )
     return tuple(
-        f"{prefix} {name}"
-        for prefix in (side, f"{side} hand", f"{side}hand")
-        for name in (
-            "panel",
-            "pane",
-            "sidebar",
-            "side bar",
-            "side panel",
-            "side pane",
-            "sidepanel",
+        phrase
+        for name in nouns
+        for phrase in (
+            f"{side} {name}",
+            f"{side} hand {name}",
+            f"{side}hand {name}",
+            f"{name} on the {side}",
         )
     )
 

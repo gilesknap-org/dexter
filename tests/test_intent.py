@@ -28,6 +28,8 @@ CONTEXT = {
 @pytest.mark.parametrize(
     ("text", "target"),
     [
+        ("Reveal the side panel on the left", "showSidebar"),
+        ("Tuck the sidebar on the right away", "hideRightPanel"),
         ("Reveal the left-hand side pane", "showSidebar"),
         ("Reveal the lefthand side panel", "showSidebar"),
         ("Reveal the righthand sidebar", "showRightPanel"),
@@ -56,6 +58,8 @@ def test_hybrid_panel_targets(text: str, target: str):
 
 
 def test_mixed_panels_stay_dictation():
+    assert eligible("Reveal the right hand thread list", False) == ["draft"]
+    assert eligible("Restore the left panel on the right", False) == ["draft"]
     assert eligible("Restore the sidebar and the side panel", False) == ["draft"]
 
 
