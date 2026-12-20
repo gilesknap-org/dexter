@@ -30,6 +30,10 @@ COMMANDS = {
     "next tab": "nextTab",
     "previous tab": "prevTab",
     "send it": "send",
+    "send prompt": "send",
+    "send the prompt": "send",
+    "hit enter": "send",
+    "press enter": "send",
     "discard draft": "discard",
     "cancel": "cancel",
 }

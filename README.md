@@ -34,7 +34,11 @@ The CPU runs both models. No model service or API key is needed.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
 - Other speech goes into an empty T3 composer or appends to Dexter's draft.
-  Review it, then say “send it” or “discard draft”. Send requires a matching
+  Wait until the text appears, review it, then say “send it” by itself.
+  “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
+  as separate utterances. These only send a Dexter draft in T3. They never
+  press Enter in other applications. Say “discard draft” to clear it.
+  Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
 For custom phrases put `{"wake":"Hey Juno","sleep":"Goodbye Juno"}` in

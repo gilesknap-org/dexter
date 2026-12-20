@@ -74,3 +74,14 @@ def test_wake_with_navigation_only():
     assert router.route("Hey Dexter, scroll up.") == {"action": "up"}
     assert router.awake
     assert router.route("Hey Dexter scroll down") == {"action": "down"}
+
+
+def test_send_aliases_require_a_separate_utterance():
+    for phrase in ("Hit Enter.", "Press enter", "Send prompt!", "Send the prompt"):
+        router = Router()
+        assert router.route(phrase) is None
+        assert router.route(f"Hey Dexter, {phrase}") is None
+        router.route("Hey Dexter")
+        prompt = f"Explain what happens when I {phrase}"
+        assert router.route(prompt) == {"action": "draft", "text": prompt}
+        assert router.route(phrase) == {"action": "send"}
