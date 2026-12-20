@@ -45,12 +45,28 @@ The CPU runs both models. No model service or API key is needed.
   “Next tab” still switches browser tabs.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
-- Other speech appends to the T3 composer, including text you typed yourself.
+- Say “open palette” in T3, pause until the search field has focus, then
+  say “open issues”. “Please open the palette” and a transcription of
+  “open pallet” also work. Say “select that” to accept the highlighted result.
+  Use “arrow down” or “arrow up” to change the highlight first.
+- In the Issues search box, dictate a query, then say “apply search”.
+  Say “Tab” until the desired GitHub issue row has keyboard focus, then
+  “select that” or “go with this issue”. These phrases all act on the
+  focused T3 control. They never send the chat draft.
+- Ordinary dictation goes into the focused text field on any regular HTTP or
+  HTTPS page, including search boxes, textareas and rich-text editors.
+  It inserts at the caret or replaces selected text without starting auto send.
+  The page receives that text immediately. Check focus before speaking.
+  Password fields, terminal helpers and cross-origin frames are excluded.
+  Send and discard are blocked while another text field has focus.
+- Otherwise, speech appends to the T3 composer, including text you typed yourself.
   Send and discard then apply to the entire combined prompt.
   Wait until the text appears, review it, then say “send it” by itself.
   “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
   as separate utterances. These only send a Dexter draft in T3. They never
-  press Enter in other applications. Say “discard draft” to clear it.
+  press Enter in other applications. Say **“Cancel”**, “cancel draft”, “clear draft” or “discard draft”
+  to clear the unchanged Dexter draft. “Cancel” dismisses an active shortcut
+  confirmation or link hints first. Say “cancel send” to keep the text.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
@@ -106,7 +122,10 @@ Combine Control, Alt and Shift with a letter, digit, F1–F12 or named key.
 Examples include “Control C”, “Alt X”, “Control Shift P” and “Shift Tab”.
 Say “Space”, “Escape”, “Backspace”, “Arrow down”, “Page up” or “Page down”
 on their own. Prefix single letters, digits, Home, End and Delete with “press”.
-“Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
+Say **“Enter”** alone to press the actual Enter key once. Check focus first.
+It can accept a palette result, open a focused issue, insert a newline,
+submit a form, send a prompt or run a terminal command. It bypasses Dexter’s
+draft checks. “Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
 
 Keep Chrome focused. Dexter uses a Linux virtual keyboard, so desktop shortcuts
 can take precedence over the web page. A keyboard edit can invalidate automatic
@@ -181,6 +200,14 @@ Use `uv run dexter simulate` (one utterance per line) or `uv run dexter listen`
 (microphone) to print actions without controlling Chrome. Run `uv run pytest`,
 `uv run pyright src tests` and `node --test tests/bridge.test.cjs` for checks.
 
+For an offline routing trace, run `uv run dexter diagnose` and type one
+utterance per line. It starts awake with automatic sending enabled in memory
+and uses default phrases. Each JSON line shows the normalized phrase, match
+method and decision, including any thread target or potential automatic
+send. Fuzzy matches also show the candidate, similarity out of 100 and gap
+to the next distinct action. No microphone, models, browser or keyboard
+are used. An inspect decision needs the live sidebar to resolve a title.
+
 ## Local T3 conversation
 
 Wake Dexter in a focused English T3 tab. Pause between requests. The Chrome
@@ -196,21 +223,41 @@ not answer or run a tool. Try these requests.
   a command. If T3 exposes no panel state, only toggle works.
 - “Open a new thread”. New thread clicks T3's main sidebar button and uses its
   configured default project behaviour.
-- “Switch to the Release T3 thread” or “switch to thread named Speech in Dexter”.
+- “Switch to thread Dexter PR Manager”, “switch thread to Dexter PR Manager”,
+  “switch to the Release T3 thread”
+  or “switch to thread named Speech in Dexter”.
   The latter includes the displayed project name.
 - “Take me back to the thread about microphone latency” searches for
   “microphone latency”. If that fails, the optional local model sees the
   full description, including “about”. Descriptions require a numbered
   choice even when just one row matches.
 - “Most recently active thread” picks the shortest displayed age among
-  other rows. “Go back” and “go forward” follow up to 50 active threads
+  other rows. “Last thread” asks you to clarify whether you mean “go back”
+  or “latest thread”. “Go back” and “go forward” follow up to 50 active threads
   observed during sidebar requests in this document. A manual visit between
   requests may be missed. Switching documents resets this history.
 - “Which threads are busy?” looks for Working, Goal and Setting up.
   “Which threads need input?” looks for Input, Approval and Needs you.
   Waiting alone doesn't establish that a human must act.
 
-Use “called”, “named” or “T3” for a title, as in “switch to the thread called main”.
+Try “could you please switch to the previous tab?” or “next thread please”.
+Dexter strips conversational wording for navigation only. For short navigation
+commands it also checks spelling locally with RapidFuzz. It requires at least
+88/100 similarity and a six-point lead over the next action. Close calls
+ask you to repeat the command. “Go to previous tag” stays in the draft
+without arming auto-send because “tag” could be a misheard “tab”.
+Short unsupported destinations such as “open the settings tab” receive
+guidance. “Go to thread two” looks for a title, while “choose thread two”
+selects a numbered suggestion. Keyboard shortcuts, sending, discarding,
+selecting a result and creating a thread never use spelling correction.
+
+For titles longer than five words, titles with connecting words like “and”
+or “in”, or titles that sound like code, use “switch to the thread called …”
+followed by the full title. Dexter keeps ambiguous requests like “open
+thread dump file” or “switch to tabs instead of spaces” as editable text
+without starting auto-send. The same applies to ambiguous wording like
+“move to the GPU thread”. Say “switch to thread GPU” to navigate or
+“send it” to submit the draft.
 “Go back to thread safety” stays in your prompt.
 “Switch to the main thread”, “what is running?” and “show me the one where
 the tests fail” remain ordinary prompts. To dictate an exact command, say
@@ -225,16 +272,21 @@ that utterance. Repeat the command
 after the prompt closes. “Confirm” cannot choose a thread, and opening a
 shortcut prompt clears the displayed thread choices.
 
-Read the answer in T3. For duplicates, partial names, tied ages and model
+Read the answer in T3. For duplicates, partial names, spelling matches, tied ages and model
 suggestions, say “choose thread one” through “choose thread five” within
 30 seconds. Repeat with a more specific name if the right choice is missing.
 Only a unique exact name, history destination, unique recent result or
 explicit choice can directly select a row. Ordinary coding requests such
 as “implement a thread switcher” remain dictation. Use the forms above.
-Unrecognised phrasing may become a prompt, especially with auto-send on.
+Recognised incomplete requests such as “switch to thread” display guidance
+and cancel pending sends. Other unrecognised phrasing may still become a
+prompt, especially with auto-send on.
 
-Opening a thread requires resolving visible composer text first. Navigation
-interrupts automatic and deferred submission. Switching while an attachment
+You can switch threads or start a new one with an unsent draft. T3 manages
+each thread’s draft. Dexter leaves the content alone, cancels automatic and
+deferred sends and forgets its permission to send or discard that draft.
+When you return, review the text and say “Enter” to submit it directly or
+dictate more to resume guarded sending. Switching while an attachment
 is being prepared is best avoided because attachment-only drafts may not
 be detectable. Dexter checks the document, URL, selected row and sidebar
 again before clicking. A change to relative age alone cancels a most-recent
@@ -293,6 +345,122 @@ request from warm median and worst latency. Confirm the server receives
 no exact-command or idle requests. Repeat with GPU offload disabled or
 adjust the GPU layers if sharing memory with another workload.
 
+### Optional conversational routing in T3
+
+Extension 0.1.11 and the matching native host can use Qwen3 4B Instruct
+on a trusted local llama.cpp server. This is a separate opt-in from
+description matching. Start in manual send mode. Unfamiliar wording can
+still be mistaken for dictation, especially without a clear UI reference.
+
+```sh
+llama-server -m "$MODEL" --host 127.0.0.1 --port 8091 --alias local \
+  -ngl 99 -c 8192 -np 1 --no-ui --log-disable
+```
+
+Set `MODEL` to the GGUF path. Keep the server private and disable request
+logging. In another shell, enable routing and restart the listener after
+reloading the extension.
+
+```sh
+mkdir -p ~/.config/dexter
+printf '8091\n' > ~/.config/dexter/intent-port
+```
+
+Remove `intent-port` and restart to disable it. Either local port file,
+even an invalid one, suppresses Claude. Remove `use-claude` as well if you
+want remote classification to stay off after removing the ports.
+
+- Exact commands, shortcut confirmation and “Dictate literally …” still
+  run first. Literal dictation always requires manual send. Try “Switch
+  back”, “Switch to the window navigation thread”, “Bring up the sidebar”
+  or “Which chats are awaiting my reply?” History needs previous observed
+  thread visits in the same document.
+- Python filters common coding prompts, reports and quotations and looks
+  for a direct request or status question of up to 320 characters. Other
+  speech stays dictation. “Add a button to show thread details” and
+  “Go back to thread safety” are prompts. Questions about causes or how
+  a command works and requests for a future condition stay dictation.
+  For an immediate action, try “Restore the sidebar” or “Switch back”.
+  A named destination without a chat reference can be mistaken for a
+  non-navigation request. Say “Switch to thread named …” for those titles.
+- Only local T3 supplies browser context. The fixed IPv4 loopback endpoint
+  receives the candidate text, app, current title, up to 40 visible names
+  including projects (100 characters each), up to three recent visible
+  names, panel and help states and whether a draft exists. No composer
+  contents, audio, URLs or thread IDs go to the model. Simulation prints
+  the routing request without browser context or inference.
+- Grammar and Python limit replies to draft, clarification, visible title
+  suggestions, history, status, sidebar, details and voice help. Say
+  “Choose thread one” to accept a suggested match. Even a single model
+  nomination needs confirmation. Panel toggles require the word “toggle”.
+  The classifier can dismiss voice help only when it is open. It cannot
+  send, discard, approve, change settings or issue shortcuts.
+- With automatic sending enabled, Python can still arm clear, complete
+  dictation such as “Add a button to show thread details” or “Go back to
+  the previous implementation of the cache”. These are wording heuristics.
+  A coding prompt mentioning UI controls may need a manual send, and an
+  unfamiliar control can still be mistaken for ordinary dictation. Model-routed
+  drafts and uncertain control phrases stay manual, including after more
+  dictation is appended. Look for the MAN badge. Review the whole draft
+  and say “Send it” or “Discard draft”.
+- If you continue speaking while classification is pending, Dexter ignores
+  the model reply. The native host keeps the first sentence in memory and
+  joins it with your next dictated sentence in order as one manual draft.
+  A second conversational request during this interval also counts as text.
+  Exact commands still take precedence. Say “Wait” or “Cancel” to abandon
+  the pending sentence. “Discard draft” still discards an owned draft.
+  Chrome and the native host allow six seconds for the routing request.
+  If speech resumes in that interval, they allow up to 35 seconds from
+  speech onset for a continuation. Noise without a transcript cannot
+  extend that deadline again. A failed inspection, loss of focus or tab
+  change abandons the request. After abandonment or expiry, the next
+  dictated sentence starts separately and may be held for manual review
+  to prevent a partial automatic send. Check the badge and repeat any
+  missing text in the intended T3 composer.
+- The request has a four-second inference deadline and a 12-token output
+  limit. For a timeout, invalid answer, busy resolver or unavailable server,
+  Dexter keeps the original speech as a manual draft only if the focused T3
+  document, location, navigation entry and unedited composer still match.
+  An oversized or unreadable sidebar also falls back to manual dictation.
+  Changes to unrelated rows do not block a draft. Selection and status
+  replies still require matching rows and activity. A hidden sidebar limits
+  status and history. A dialog, lost focus, changed editor or stale request
+  can prevent insertion entirely. Hover over the badge for the reason.
+  A different app would need its own
+  resolver, browser context checks and execution policy.
+
+To supply examples, optionally create `~/.config/dexter/intent-examples.json`
+and restart. Use a JSON object with up to 16 short synthetic examples
+(160 characters each, 8 KiB file limit). Only fixed labels from
+`src/dexter/intent.py` are accepted. Examples guide the classifier for
+eligible requests. They cannot add actions or bypass the Python rules.
+Dexter neither collects transcripts for this file nor trains the model.
+
+```json
+{"Show the patch in the report": "draft", "Bring back my last chat": "back"}
+```
+
+#### Reproduce the routing evaluation
+
+With the server above running, use a clean checkout and run
+
+```sh
+uv run --locked python evaluation/run.py 8091 evaluation/trial.txt \
+  evaluation/held-out.txt evaluation/final.txt evaluation/regression.txt \
+  evaluation/fresh.txt evaluation/blind.txt evaluation/paraphrases.txt \
+  evaluation/validation.txt evaluation/mixed.txt evaluation/continuation.txt
+```
+
+Stop the server afterwards. The runner uses synthetic text, a fixed sidebar
+and seeded history, with no user config, Chrome or microphone. It times the
+production router and resolver after warmup and reports mismatches by line.
+A correct single suggestion counts as a title match, multiple options count
+as clarification. Timings exclude speech recognition, Chrome and confirmation.
+The runner enables automatic sending and counts tokens issued for controls
+and dictation separately. It never sends anything. Help is open for dismissal
+cases. The first nine sets informed development. The continuation set was
+reserved for this revision. Use new examples for future blind tests.
+
 ## Target session
 
 > Hey Dexter.  
@@ -334,8 +502,8 @@ Protect the file with mode 600. To opt in, run
 Dexter. Remove that marker and restart to disable. This applies to simulate
 and listen as well as Chrome.
 
-The local thread resolver never uses Claude. With Claude enabled and no
-`llama-port` file, exact commands, literal dictation and phrases containing
+The local thread resolver never uses Claude. With Claude enabled and neither
+`llama-port` nor `intent-port` present, exact commands, literal dictation and phrases containing
 “thread” or “threads” still stay local. Other short phrases that resemble
 navigation requests (up to 14 words and 160 characters) may be sent as text
 to Claude Haiku 5.5, including dictation that matches that pattern. Standard

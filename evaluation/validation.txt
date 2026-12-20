@@ -1,0 +1,34 @@
+natural
+back Jump back to the chat I was just in please
+showSidebar Let's see the sidebar now
+hideSidebar Would you put the thread list away?
+showDetails Can you bring the details up again?
+hideDetails I'd like to hide the details of this thread
+input Do any chats require my approval?
+working List the agents working in T3 right now
+current Is this conversation waiting for me?
+window Please open the conversation about window navigation
+voice Jump over to Dexter voice control
+help Remind me of the available voice commands
+closeHelp Dismiss that voice help panel
+dictation
+draft Revert to the original schema for the database
+draft Show the sidebar only when the window is wide enough
+draft What are the reasons for keeping a thread alive?
+draft Can you tell me how to configure the details panel?
+draft Please explain why the worker queue keeps growing
+draft I want to change the background colour in the header
+draft Update the fixture to use the new response format
+draft Replace the old validation code with a shared helper
+draft Check the pull request for missing edge cases
+draft I think we need a separate test for an empty result
+draft Try the smaller batch size and measure throughput
+draft Let's regenerate the lock file before committing
+draft Read the existing navigation tests and summarise the gaps
+draft Refactor the input handler to reduce duplication
+draft Print a warning if the file does not exist
+draft Run the formatter across all modified modules
+draft The second attempt failed with the same exception
+draft Can you find where the session identifier is created?
+draft Add a retry limit and cover it with a unit test
+draft The help dialog disappears when I change tabs

@@ -1,0 +1,22 @@
+natural
+back Return to the chat I came from
+working Which of the conversations are busy right now?
+input Is anybody waiting for my input in T3?
+showDetails Let me see this thread's details
+hideSidebar Hide the sidebar for a moment
+showSidebar Can we open the sidebar again please?
+window Can you take me to the window navigation conversation?
+hideDetails Please close the details pane on the right
+dictation
+draft Run the test suite and tell me what failed.
+draft Where is the current configuration stored?
+draft Refactor the background worker so it closes the file.
+draft I'd like a progress indicator for each running task.
+draft Do we know why the sidebar disappeared?
+draft What does the switch statement do in this function?
+draft Please check if the agent is leaking memory.
+draft Roll back the dependency update and rerun CI.
+draft The first two tests pass but the next one times out.
+draft We need to support cancellation while the model is running.
+draft Find the previous commit that changed the details panel.
+draft How much of this can we safely run in parallel?

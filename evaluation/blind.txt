@@ -1,0 +1,24 @@
+natural
+showSidebar Could you restore the sidebar for me?
+hideSidebar Put the sidebar away for now
+showDetails I want to see the details for the current chat
+hideDetails Can you collapse that details panel on the right?
+input Are there any conversations waiting on me?
+working Which agents are still at work?
+back Bring me back to my last T3 conversation
+window I'd like to go to the thread on window navigation
+voice Could you pull up the chat about Dexter voice control?
+current Is the agent in this conversation still busy?
+dictation
+draft Show me how to hide the right panel in the extension
+draft Could you change the sidebar to use a smaller font?
+draft Is there a reason the threads have all stopped?
+draft Can you tell me how the back command works?
+draft I want to see the sidebar when I start Chrome next time
+draft I think you should remove the toggle details command
+draft If I say switch back does that keep the draft?
+draft It opened a new thread when I asked for the sidebar
+draft Make sure that asking for thread details never submits a draft
+draft Can you look at the test for detecting a busy agent?
+draft Go back to the previous implementation of the cache
+draft The agent is waiting for me because I haven't approved the PR yet

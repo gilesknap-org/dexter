@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 from . import navigation
 from .claude import ACTIONS, candidate
+from .intent import coding_subject
 from .keys import Shortcuts, parse_chord
 
 WORDS: dict[str, str] = dict(
@@ -22,6 +23,13 @@ WORDS: dict[str, str] = dict(
     )
 )
 WORDS.update(alfa="a", juliett="j", whisky="w")
+
+PALETTE = (
+    "open palette",
+    "open the palette",
+    "open command palette",
+    "open the command palette",
+)
 
 # One vocabulary for routing and for the spoken help panel.
 GROUPS = {
@@ -45,7 +53,7 @@ GROUPS = {
             "press enter",
         ),
         "hold": ("wait", "hold on", "cancel send", "don't send yet"),
-        "discard": ("discard draft",),
+        "discard": ("discard draft", "cancel draft", "clear draft"),
     },
     "Automatic sending": {
         "autoOn": (
@@ -70,11 +78,13 @@ GROUPS = {
         ),
     },
     "T3 navigation": {
+        "acceptSelection": ("select that", "go with this issue", "apply search"),
         "next": ("next thread",),
         "previous": ("previous thread",),
         "diff": ("show changes", "toggle diff"),
     },
     "Chrome and Vimium": {
+        "enterKey": ("enter",),
         "tabKey": ("tab", "press tab", "hit tab"),
         "up": ("scroll up",),
         "down": ("scroll down",),
@@ -148,6 +158,7 @@ class Router:
     sleep: str = "Dexter, go to sleep"
     awake: bool = False
     automatic: bool = False
+    hybrid: bool = False
     classify: Callable[[str], str] | None = None
 
     shortcuts: Shortcuts = field(default_factory=Shortcuts, init=False)
@@ -167,12 +178,20 @@ class Router:
         groups = {"Listening": [wake, [self.sleep]]}
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
+        groups["T3 prompts"].append(
+            ["Cancel (clear draft)", "Cancel send (keep draft)"]
+        )
         groups["T3 prompts"].append(["Dictate literally … (manual send)"])
+        groups["T3 navigation"].append(list(PALETTE))
         groups["T3 navigation"].extend(
             [list(v[:1]) for v in navigation.COMMANDS.values()]
         )
         groups["T3 navigation"].append(
-            ["Switch to thread named …", "Take me to the thread about …"]
+            [
+                "Switch to thread …",
+                "Switch to thread named …",
+                "Take me to the thread about …",
+            ]
         )
         groups["T3 navigation"].append(
             ["Choose thread one", "Choose thread two (up to five)"]
@@ -218,8 +237,12 @@ class Router:
                 return False
         return False
 
-    def route(self, text: str) -> dict[str, str] | None:
+    def route(
+        self, text: str, trace: navigation.Trace | None = None
+    ) -> dict[str, str] | None:
         key = normalize(text)
+        if trace is not None:
+            trace.update(normalized=key, match="exact")
         if response := self.shortcuts.speech(key):
             return response
         if self.awake and (
@@ -227,7 +250,15 @@ class Router:
                 r"^\s*dictate\s+literally\b[,:.?!]?\s+(.+)", text, re.I | re.S
             )
         ):
+            if trace is not None:
+                trace["match"] = "literal"
             return {"action": "draft", "text": literal[1].strip()}
+        if (
+            self.hybrid
+            and self.awake
+            and re.fullmatch(r"""\s*["“‘'`].+["”’'`][.,?!]?\s*""", text, re.S)
+        ):
+            return {"action": "draft", "text": text.strip()}
         if key == normalize(self.sleep):
             self.awake = False
             return {"action": "sleep"}
@@ -248,6 +279,13 @@ class Router:
             return None
         if key == "confirm":
             return {"action": "dismiss"}
+        # Repeated cancellation in one breath is still a single command.
+        if re.fullmatch(r"cancel(?: cancel)+", key):
+            key = "cancel"
+        elif re.fullmatch(
+            r"(?:(?:cancel|clear|discard) draft )+(?:cancel|clear|discard) draft", key
+        ):
+            key = "discard draft"
         if command := COMMANDS.get(key):
             if command == "help":
                 return self.help_message()
@@ -258,6 +296,12 @@ class Router:
             return {"action": command}
         if query := composer_query(key, text):
             return query
+        # Normalize only this navigation command, never arbitrary key chords.
+        palette = re.sub(r" pallet$", " palette", navigation.conversational(key))
+        if palette in PALETTE:
+            if trace is not None and key != palette:
+                trace.update(normalized=palette, match="pattern")
+            key = "control k"
         if chord := parse_chord(key):
             return self.shortcuts.request(chord)
         if key.startswith("click "):
@@ -268,24 +312,127 @@ class Router:
             ):
                 return {"action": "click", "text": hint}
             return {"action": "unknown"}
-        if local := navigation.request(key):
+        option = menu_option(key)
+        nav_key = key.removeprefix(prefix)
+        if normalize(self.wake) == "hey dexter":
+            nav_key = nav_key.removeprefix("dexter ")
+        panel_prose = navigation.panel_prose(nav_key)
+        if (
+            not option
+            and not panel_prose
+            and (local := navigation.request(nav_key, trace, hybrid=self.hybrid))
+        ):
+            if local["action"] == "draft":
+                local["text"] = text.strip()
+            if self.hybrid and local.get("intent") == "find":
+                local["keywords"] = "yes"
             return local
         if (
-            self.classify
+            not self.hybrid
+            and not panel_prose
+            and self.classify
             and len(text) <= 160
             and not re.search(r"\bthreads?\b", key)
             and candidate(key)
         ):
             action = self.classify(text)
             if action in ACTIONS:
+                if trace is not None:
+                    trace["match"] = "classifier"
                 return {"action": action}
+        if trace is not None:
+            trace["match"] = "menu" if option else "dictation"
         draft = {"action": "draft", "text": text.strip()}
         # Only the focused browser knows whether suggestions are open.
-        if option := menu_option(key):
+        if option:
             draft["option"] = option
-        if self.automatic and complete(text):
+        coding = self.hybrid and coding_request(key)
+        if (
+            self.hybrid
+            and not coding
+            and not panel_prose
+            and len(text) <= 320
+            and control_candidate(key, text)
+        ):
+            draft.update(action="inspect", intent="route")
+        elif self.hybrid and self.automatic and not coding and uncertain_control(key):
+            draft["manual"] = "yes"
+        elif self.automatic and complete(text):
             draft["token"] = secrets.token_hex(12)
         return draft
+
+
+def coding_request(key: str) -> bool:
+    """Only clear task verbs and explicit software rollback targets bypass review."""
+    task = re.sub(r"^(?:please )?(?:(?:can|could|would) you )?(?:please )?", "", key)
+    if re.match(
+        r"^(?:implement|fix|debug|review|explain|write|design|add|build|refactor|"
+        r"update|document|test|rename|change|compare)\b",
+        task,
+    ):
+        return True
+    if coding_subject(task) and not re.search(
+        r"\b(?:switch to|jump|take me|navigate|hop|chat|thread|conversation|t3)\b|"
+        r"^(?:open|pull up|go to)\b",
+        task,
+    ):
+        return True
+    if re.search(r"\b(?:chat|thread|conversation|t3|sidebar|panel)\b", task):
+        return False
+    return bool(
+        re.match(
+            r"^(?:go back|return|revert) to (?:the )?(?:previous|original|old|earlier) "
+            r"(?:implementation|algorithm|schema|api|parser|config(?:uration)?|"
+            r"data structure|function|commit)\b",
+            task,
+        )
+    )
+
+
+def uncertain_control(key: str) -> bool:
+    """Catch control vocabulary even when the request grammar missed it."""
+    return bool(
+        re.search(
+            r"\b(?:t3|side ?bar|panels?|panes?|details?|threads?|chats?|agents?|"
+            r"conversations?|help|phrases?|commands?|back|forward|switch|jump|"
+            r"navigate|return|restore|busy|running|approvals?|input|reply|"
+            r"attention|jobs?)\b",
+            key,
+        )
+    )
+
+
+def control_candidate(key: str, text: str) -> bool:
+    """Only ask about direct requests or status questions, never reports."""
+    if re.search(r'["“”‘`]', text) or re.search(
+        r"\b(?:thread safety|thread pool|callback|source code|implementation|"
+        r"(?:worker|main|ui|render|background|separate|blocking) thread|"
+        r"why|reasons?|explanations?|causes?|caused|because|how (?!many\b)|"
+        r"if|unless|when|whenever|once|after|until|next time|later|tomorrow|"
+        r"on (?:startup|launch|login)|in future|in the future|"
+        r"implement|fix|debug|review|explain|write|design|add|build|"
+        r"make|tests?|regressions?|what (?:would |will )?happens?|"
+        r"what if|is it possible|would it|could it)\b",
+        key,
+    ):
+        return False
+    if navigation.non_chat_destination(key):
+        return False
+    phrase = re.sub(
+        r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
+        r"|let s |let me |i d like to |i need to |i want to )?(?:please )?",
+        "",
+        key,
+    )
+    return bool(
+        re.match(
+            r"^(?:switch|jump|hop|head|move|take|return|bring|go|navigate|back|forward|"
+            r"open|close|show|hide|toggle|collapse|expand|dismiss|put|get|pull|tuck|"
+            r"restore|reveal|display|list|see|remind|tell|give|"
+            r"what|which|any|is|are|do any|do i owe|who|where|how many)\b",
+            phrase,
+        )
+    )
 
 
 def complete(text: str) -> bool:

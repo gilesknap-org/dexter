@@ -7,10 +7,14 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from threading import Thread
-from typing import Any, TypeGuard
+from threading import Lock, Thread
+from typing import TYPE_CHECKING, Any, TypeGuard
+
+if TYPE_CHECKING:
+    from .intent import Resolver
 
 import httpx
+from rapidfuzz.fuzz import ratio
 
 Message = dict[str, str]
 PANEL_VERBS = {
@@ -94,55 +98,274 @@ COMMANDS = {
 }
 
 
-def request(key: str) -> Message | None:
-    if len(key) > 180:
-        return None
-    phrase = re.sub(r"^(?:(?:could|would|can) you )?(?:please )?", "", key)
-    panel_phrase = phrase.removesuffix(" please").removesuffix(" for me")
+def non_chat_destination(key: str) -> bool:
+    """History is relative to chats. A named object is not a history step."""
+    match = re.search(r"\b(?:back|forward|return(?: me)?) to (.+)$", key)
+    return bool(
+        match
+        and not re.search(
+            r"\b(?:chat|conversation|thread|where i|the one|my last one)\b", match[1]
+        )
+    )
+
+
+# Keep spelling correction limited to the original short commands. Long
+# aliases can score highly even when a content word changes.
+FUZZY_PANELS = {
+    verb + panel: tuple(
+        f"{verb} {article}{noun}" for article in ("", "the ") for noun in names
+    )
+    for panel, names in (
+        ("Sidebar", ("sidebar", "side bar")),
+        ("Details", ("details", "thread details")),
+    )
+    for verb in ("show", "hide", "toggle")
+}
+FUZZY_PANELS["showDetails"] += ("open thread details", "open the thread details")
+FUZZY_PANELS["showSidebar"] += ("open sidebar", "open the sidebar")
+FUZZY_PANELS["hideSidebar"] += ("close sidebar", "close the sidebar")
+FUZZY_PANELS["hideDetails"] += ("close thread details", "close the thread details")
+SAFE = {
+    **FUZZY_PANELS,
+    "next": ("next thread",),
+    "previous": ("previous thread", "prior thread"),
+    "nextTab": ("next tab",),
+    "prevTab": ("previous tab", "prior tab"),
+    "up": ("scroll up",),
+    "down": ("scroll down",),
+    "hints": ("show links", "show hints"),
+    "diff": ("show changes", "toggle diff"),
+    "back": COMMANDS["back"],
+    "forward": COMMANDS["forward"],
+    "recent": (*COMMANDS["recent"], "latest thread", "last active thread"),
+}
+MOVE = r"(?:switch|jump|move|take me|go|bring me) (?:back )?to"
+OPEN = rf"(?:{MOVE}|bring up|open|show me)"
+Trace = dict[str, str | float]
+
+
+def conversational(key: str) -> str:
+    phrase = re.sub(
+        r"^(?:(?:um|uh|okay|ok) )?(?:please )?"
+        r"(?:(?:could|would|can|will) you )?(?:please )?",
+        "",
+        key,
+    )
+    phrase = re.sub(r" (?:please|thanks|thank you)$", "", phrase)
+    return re.sub(r"\bt (?:three|3)\b", "t3", phrase)
+
+
+PANEL_PHRASES = {phrase for aliases in PANELS.values() for phrase in aliases}
+PANEL_PREFIXES = PANEL_PHRASES | {
+    f"{verb} {article}details"
+    for verbs in PANEL_VERBS.values()
+    for verb in verbs
+    for article in ("", "the ", "my ")
+}
+MAX_PANEL_WORDS = max(len(prefix.split()) for prefix in PANEL_PREFIXES)
+
+
+def panel_prose(key: str) -> bool:
+    """Keep ambiguous details requests and longer prompts out of navigation."""
+    phrase = conversational(key)
+    if phrase.removesuffix(" for me") in PANEL_PHRASES:
+        return False
+    # Preserve hybrid requests like “bring up the sidebar again”.
+    if (
+        phrase.endswith(" sidebar again")
+        and phrase.removesuffix(" again") in PANEL_PHRASES
+    ):
+        return False
+    parts = phrase.split(maxsplit=MAX_PANEL_WORDS)
+    return any(
+        " ".join(parts[:i]) in PANEL_PREFIXES
+        for i in range(2, min(len(parts), MAX_PANEL_WORDS) + 1)
+    )
+
+
+def action(intent: str) -> Message:
+    if intent in {"back", "forward", "recent", "current", "working", "input"}:
+        return {"action": "inspect", "intent": intent}
+    return {"action": intent}
+
+
+def rank(phrase: str) -> list[tuple[float, str]]:
+    # Compare each action's best alias, so near-identical aliases don't tie.
+    return sorted(
+        (
+            (max(ratio(phrase, alias) for alias in aliases), intent)
+            for intent, aliases in SAFE.items()
+        ),
+        reverse=True,
+    )
+
+
+def request(
+    key: str, trace: Trace | None = None, *, hybrid: bool = False
+) -> Message | None:
+    phrase = conversational(key)
+    # Speech recognition can split “switch thread to <title>” at “two”.
+    phrase = re.sub(r"^switch thread (?:to|two) (?=\S)", "switch to thread ", phrase)
+    if trace is not None:
+        trace.update(normalized=phrase, match="pattern")
+    panel_phrase = phrase.removesuffix(" for me")
     for intent, aliases in COMMANDS.items():
         if (panel_phrase if intent in PANELS else phrase) in aliases:
-            return (
-                {"action": intent}
-                if intent in PANELS or intent == "newThread"
-                else {"action": "inspect", "intent": intent}
-            )
+            return action(intent)
     if re.fullmatch(r"choose thread (one|two|three|four|five|[1-5])", phrase):
         return {"action": "inspect", "intent": phrase}
-    move = re.fullmatch(
-        r"(?:switch to|jump to|take me (?:back )?to|go (?:back )?to|bring up"
-        r"|open|show me) (?:the )?(.+)",
-        phrase,
+
+    move = re.fullmatch(rf"({OPEN}) (?:the )?(.+)", phrase)
+    subject = move[2] if move else phrase
+    # “Last” can mean the last visit or the most recent activity. Do not
+    # let spelling similarity to “latest” silently choose a destination.
+    if re.fullmatch(r"(?:t3 )?last (?:t3 )?thread", subject):
+        return {
+            "action": "feedback",
+            "text": "Say Go back for the last visit or Latest thread "
+            "for recent activity.",
+        }
+    relative = re.fullmatch(
+        r"(?:t3 )?(next|previous|prior|most recent|most recently active|latest"
+        r"|last active) (?:t3 )?(thread|tab)",
+        subject,
     )
-    if not move:
+    if relative:
+        subject = " ".join(relative.groups())
+    for intent, aliases in SAFE.items():
+        if subject in aliases and (not move or relative):
+            return action(intent)
+
+    # A bare suffix ("worker thread") often refers to code. Require T3
+    # context there. Allow unmarked titles after explicit movement verbs.
+    incomplete = {"named", "called", "about", "where", "working on"}
+    if move:
+        suffix = re.fullmatch(r"(t3 )?(.+?)( t3)? thread", subject)
+        title = re.fullmatch(r"(t3 )?thread (called |named )?(.+)", subject)
+        if title:
+            target = title[3]
+            explicit = title[1] or title[2]
+            if not explicit and not target.startswith(
+                ("about ", "where ", "working on ")
+            ):
+                # Unmarked titles share a prefix with coding instructions.
+                # Leave uncertain text editable and require an explicit send.
+                if target not in incomplete and (
+                    move[1] in ("show me", "bring up")
+                    or len(target.split()) > 5
+                    or re.search(r"\b(?:and|or|then|in|for|instead|with)\b", target)
+                    or re.match(
+                        r"(?:local|safety|safe|pool|implementation|synchronization"
+                        r"|based|per|dump|creation|s|handling)\b",
+                        target,
+                    )
+                ):
+                    return {"action": "draft", "text": key}
+            if target not in incomplete and len(phrase) <= 180:
+                result = {"action": "inspect", "intent": "find", "target": target}
+                if title[2]:
+                    result["named"] = "yes"
+                return result
+        elif suffix and (suffix[1] or suffix[3]) and len(phrase) <= 180:
+            return {"action": "inspect", "intent": "find", "target": suffix[2]}
+
+    if move and re.fullmatch(
+        r"(?:a |an )?(?:main|worker|render|ui|background|current|separate) thread",
+        subject,
+    ):
         return None
-    subject = move[1]
-    # A suffix such as "worker thread" commonly refers to code. Require
-    # explicit T3 context here, except for established relative commands.
-    suffix = re.fullmatch(r"(t3 )?(.+?)( t3)? thread", subject)
-    if suffix and not subject.startswith(("thread ", "t3 thread ")):
-        target = suffix[2]
-        if target in ("next", "previous"):
-            return {"action": target}
-        if target in ("most recent", "most recently active", "latest", "last active"):
-            return {"action": "inspect", "intent": "recent"}
-        if not (suffix[1] or suffix[3]):
-            return None
-    else:
-        match = re.fullmatch(r"(t3 )?thread (called |named )?(.+)", subject)
-        if not match:
-            return None
-        target = match[3]
-        if not match[1] and not match[2]:
-            if not target.startswith(("about ", "where ", "working on ")):
-                return None
-        if match[2]:
-            return {
-                "action": "inspect",
-                "intent": "find",
-                "target": target,
-                "named": "yes",
-            }
-    return {"action": "inspect", "intent": "find", "target": target}
+    # “Tag” is valid coding vocabulary and a possible mishearing of “tab”.
+    # Keep the words for manual submission without switching tabs.
+    if move and re.fullmatch(r"(?:next|previous|prior) tag", subject):
+        return {"action": "draft", "text": key}
+    if move and re.fullmatch(r"(?:threads|tabs?) .+", subject):
+        # Plural “threads” is also a strong spelling match for “thread”.
+        # Keep prose out of fuzzy matching and the optional classifier.
+        return {"action": "draft", "text": key}
+    if fuzzy := approximate(subject, bool(move), trace):
+        return fuzzy
+    # A damaged thread marker is enough to hold the utterance, never
+    # enough to select a title or pass its contents to a classifier.
+    marker = subject.removeprefix("t3 ").partition(" ")[0]
+    if (
+        (move and (ratio(marker, "thread") >= 88 or marker in {"tab", "tabs"}))
+        or re.fullmatch(
+            r"(?:choose|switch|jump|move) (?:the )?(?:t3 )?(?:threads?|tabs?)"
+            r"(?: (?:number )?(?:[0-9]+|one|two|three|four|five|six"
+            r"|seven|eight|nine|ten))?",
+            phrase,
+        )
+        or re.fullmatch(
+            r"(?:next|previous|prior|another|different|latest) (?:threads?|tabs?)"
+            r"(?: or (?:next|previous|prior) (?:thread|tab))?",
+            subject,
+        )
+        or (
+            move
+            and re.fullmatch(r"(?:\w+ ){1,3}tab", subject)
+            and move[1] not in {"show me", "bring up"}
+        )
+        or (
+            move
+            and re.fullmatch(
+                r"(?:t3 |a )?(?:next|previous|different|another|last|first|other)"
+                r"(?: (?:thread|tab))?",
+                subject,
+            )
+        )
+    ):
+        return {
+            "action": "feedback",
+            "text": "Say next tab, previous thread or switch to thread named "
+            "followed by the title. For text say Dictate literally.",
+        }
+    # A suffix alone cannot distinguish a thread title from a coding request.
+    if (
+        not hybrid
+        and move
+        and subject.endswith(" thread")
+        and move[1] not in {"show me", "bring up"}
+    ):
+        return {"action": "draft", "text": key}
+    return None
+
+
+def approximate(phrase: str, moving: bool, trace: Trace | None) -> Message | None:
+    # Score the whole command, never a substring of a longer prompt.
+    if phrase in {"show lines", "show files", "show tests", "show logs"}:
+        return None
+    if len(phrase) > 48 or re.search(r"\b(?:and|or|then|not)\b", phrase):
+        return None
+    (best, intent), (second, _), *_ = rank(phrase)
+    if best < 84 or (
+        moving and intent not in {"next", "previous", "nextTab", "prevTab", "recent"}
+    ):
+        return None
+    alias = max(SAFE[intent], key=lambda name: ratio(phrase, name))
+    parts = phrase.split()
+    expected = alias.split()
+    if len(parts) != len(expected) or parts[0][0] != expected[0][0]:
+        return None
+    # Similarity across a long phrase can hide a different short word
+    # ("previous tag" vs "previous tab"). Keep short tokens exact.
+    if any(
+        (len(word) <= 3 and word != heard) or ratio(word, heard) < 75
+        for word, heard in zip(expected, parts, strict=True)
+    ):
+        return None
+    if trace is not None:
+        trace.update(
+            match="fuzzy",
+            candidate=alias,
+            confidence=round(best, 1),
+            margin=round(best - second, 1),
+        )
+    if best >= 88 and best - second >= 6:
+        return action(intent)
+    return {
+        "action": "feedback",
+        "text": f"Did you mean “{alias}”? Repeat it or say Dictate literally.",
+    }
 
 
 @dataclass(frozen=True)
@@ -221,6 +444,12 @@ async def infer(port: int, target: str, rows: list[Row]) -> list[Row]:
             {"role": "user", "content": json.dumps(data, ensure_ascii=False)},
         ],
     }
+    return parse_indices(await completion(port, body), rows)
+
+
+async def completion(port: int, body: dict[str, Any]) -> str:
+    if not 1 <= port <= 65535:
+        raise ValueError
     async with httpx.AsyncClient(trust_env=False, timeout=3) as client:
         async with client.stream(
             "POST", f"http://127.0.0.1:{port}/v1/chat/completions", json=body
@@ -230,11 +459,18 @@ async def infer(port: int, target: str, rows: list[Row]) -> list[Row]:
             async for chunk in response.aiter_bytes():
                 payload.extend(chunk)
                 if len(payload) > 16384:
-                    return []
+                    raise ValueError
     choice = json.loads(payload)["choices"][0]
     if choice["finish_reason"] != "stop":
-        return []
-    ids = json.loads(choice["message"]["content"])
+        raise ValueError
+    content = choice["message"]["content"]
+    if type(content) is not str:
+        raise ValueError
+    return content
+
+
+def parse_indices(content: str, rows: list[Row]) -> list[Row]:
+    ids = json.loads(content)
     if (
         not is_list(ids)
         or len(ids) > 5
@@ -262,7 +498,7 @@ class Navigator:
     choices: list[Row] = field(default_factory=list[Row])
     expires: float = 0
 
-    def resolve(self, command: Message, rows: list[Row]) -> Message:
+    def observe(self, rows: list[Row]) -> Row | None:
         current = next((r for r in rows if r.current), None)
         if current:
             if self.expected is not None and self.history[self.expected] == current.id:
@@ -271,6 +507,10 @@ class Navigator:
                 self.history = (self.history[: self.cursor + 1] + [current.id])[-50:]
                 self.cursor = len(self.history) - 1
         self.expected = None
+        return current
+
+    def resolve(self, command: Message, rows: list[Row]) -> Message:
+        current = self.observe(rows)
         intent = command["intent"]
         options, self.choices = self.choices, []
         matches: list[Row] = []
@@ -328,6 +568,34 @@ class Navigator:
             if not matches:
                 matches = [r for r in rows if f" {literal} " in f" {words(r.name)} "]
                 confirm = True
+            if (
+                not matches
+                and confirm
+                and command.get("keywords")
+                and len(set(literal.split())) >= 2
+            ):
+                matches = [
+                    row
+                    for row in rows
+                    if set(literal.split()) <= set(words(row.title).split())
+                ]
+            if not matches and len(literal) >= 4:
+                scored = [
+                    (
+                        max(
+                            ratio(literal, words(r.title)),
+                            ratio(literal, words(r.name)),
+                        ),
+                        r,
+                    )
+                    for r in rows
+                ]
+                matches = [
+                    r
+                    for score, r in sorted(scored, key=lambda pair: -pair[0])
+                    if score >= 78
+                ]
+                confirm = True
             if not matches and self.port:
                 matches = asyncio.run(
                     asyncio.wait_for(infer(self.port, target, rows), 4)
@@ -339,6 +607,9 @@ class Navigator:
             )
         if len(matches) == 1 and not confirm:
             return {"action": "selectThread", "id": matches[0].id}
+        return self.offer(matches)
+
+    def offer(self, matches: list[Row]) -> Message:
         self.choices = matches[:5]
         self.expires = time.monotonic() + 30
         return notice(
@@ -347,10 +618,35 @@ class Navigator:
         )
 
 
+def routing_context(value: object) -> dict[str, Any]:
+    """Validate even when the resolver is busy and filter unneeded fields."""
+    if (
+        not is_record(value)
+        or value.get("app") != "T3"
+        or any(type(value.get(k)) is not bool for k in ("draft", "help"))
+    ):
+        raise ValueError
+    for name in ("sidebar", "details"):
+        if name not in value or (
+            value[name] is not None and type(value[name]) is not bool
+        ):
+            raise ValueError
+    return {k: value[k] for k in ("app", "draft", "help", "sidebar", "details")}
+
+
 class Bridge:
     """One outstanding request. Keep speech and native input responsive."""
 
-    def __init__(self, port: int, emit: Callable[[Message], None]):
+    def __init__(
+        self,
+        port: int,
+        emit: Callable[[Message], None],
+        resolver: "Resolver | None" = None,
+        abandon: Callable[[str], None] | None = None,
+    ):
+        self.abandon = abandon
+        self.lock = Lock()
+        self.resolver = resolver
         self.navigator = Navigator(port)
         self.document = ""
         self.choice_request = ""
@@ -360,8 +656,11 @@ class Bridge:
 
     def start(self, command: Message) -> Message:
         token = secrets.token_hex(12)
-        self.pending = {**command, "request": token}
+        with self.lock:
+            self.pending = {**command, "request": token}
         message = {"action": "inspect", "request": token}
+        if command["intent"] == "route":
+            message["routing"] = "yes"
         if command["intent"] == "recent":
             message["recent"] = "yes"
         if command["intent"].startswith("choose thread "):
@@ -369,28 +668,63 @@ class Bridge:
         return message
 
     def receive(self, data: dict[str, Any]) -> None:
-        command = self.pending
-        if not command or data.get("request") != command["request"]:
+        request = data.get("request")
+        if not isinstance(request, str) or not request:
             return
-        self.pending = {}
+        with self.lock:
+            command = self.pending
+            if command.get("request") == request:
+                self.pending = {}
+        # Chrome can abandon the request after the worker consumed its rows.
+        if data.get("abandoned") is True:
+            if self.abandon:
+                self.abandon(request)
+            return
+        if command.get("request") != request:
+            return
 
         def reply(message: Message) -> None:
+            if command["intent"] == "route":
+                message["routing"] = "yes"
             self.emit({**message, "request": command["request"]})
 
+        routing = command["intent"] == "route"
+        try:
+            rows = parse(data["rows"])
+            document = data["document"]
+            if type(document) is not str or not document:
+                raise ValueError
+            context = routing_context(data.get("context")) if routing else {}
+        except (ValueError, TypeError, KeyError):
+            reply(notice("Invalid T3 context. Repeat the request."))
+            return
+
+        def fallback(reason: str) -> Message:
+            if routing:
+                return {"action": "draft", "text": command["text"], "fallback": reason}
+            return notice(reason)
+
+        if routing and data.get("unavailable"):
+            reply(fallback("Sidebar unavailable."))
+            return
         if self.worker and self.worker.is_alive():
-            reply(notice("Resolver busy. Repeat shortly."))
+            reply(fallback("Resolver busy."))
             return
 
         def work() -> None:
             try:
-                rows = parse(data["rows"])
-                document = data["document"]
-                if type(document) is not str or not document:
-                    raise ValueError
                 if document != self.document:
                     self.navigator = Navigator(self.navigator.port)
                     self.document = document
-                answer = self.navigator.resolve(command, rows)
+                if command["intent"] == "route":
+                    if not self.resolver:
+                        raise ValueError
+                    self.navigator.choices = []
+                    answer = self.resolver.resolve(
+                        command, context, rows, self.navigator
+                    )
+                else:
+                    answer = self.navigator.resolve(command, rows)
                 self.choice_request = (
                     command["request"] if self.navigator.choices else ""
                 )
@@ -406,6 +740,8 @@ class Bridge:
                 RecursionError,
             ):
                 answer = notice("Could not resolve thread. Repeat the exact title.")
+                if command["intent"] == "route":
+                    answer = fallback("Routing unavailable.")
             reply(answer)
 
         self.worker = Thread(target=work, daemon=True)
