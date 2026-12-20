@@ -1235,3 +1235,40 @@ test("focus loss during a pending tab lookup abandons before any rows", async ()
     { request: "early", abandoned: true },
   ]);
 });
+
+test("Tab, menu choices and keyboard edits preserve a manual hold", async () => {
+  for (const step of ["tab", "menu", "edit"]) {
+    const b = step === "menu" ? menuBrowser() : completionBrowser(({ editor }) => {
+      editor.value += " completion";
+    });
+    await b.route({ action: "draft", manual: "yes", text: "Review @router" });
+    if (step === "tab") {
+      await b.route({ action: "tabKey", token: "tab" });
+      assert.equal(await b.context.dexterTab.done, true);
+      assert.notEqual(b.badge(), "2s");
+      await b.route({ action: "autoSend", token: "tab" });
+    } else if (step === "menu") {
+      b.menu.open = true;
+      await b.route({ action: "draft", option: "2", text: "choose two" });
+      assert.match(b.editor.value, /@tests\/router.py/);
+    } else b.editor.value += " edited";
+    await b.route({ action: "draft", text: "carefully", token: "more" });
+    assert.match(b.editor.value, /carefully$/);
+    assert.notEqual(b.badge(), "2s");
+    await b.route({ action: "autoSend", token: "more" });
+    assert.equal(b.sent(), 0);
+  }
+});
+
+test("Tab cannot arm auto-send after unresolved speech", async () => {
+  const b = completionBrowser(({ editor }) => {
+    editor.value = "Suggested prompt";
+  });
+  vm.runInContext("unresolved = true", b.context);
+  await b.route({ action: "tabKey", token: "tab" });
+  assert.equal(await b.context.dexterTab.done, true);
+  assert.equal(b.context.dexterDraft.manual, true);
+  assert.notEqual(b.badge(), "2s");
+  await b.route({ action: "autoSend", token: "tab" });
+  assert.equal(b.sent(), 0);
+});

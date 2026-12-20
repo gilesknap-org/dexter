@@ -422,6 +422,10 @@ function execute({
       return true;
     }
     const previous = globalThis.dexterDraft;
+    // A keyboard edit invalidates ownership, but must not lift a hold.
+    const heldBefore = () =>
+      !!(manual || (previous?.manual && previous.url === location.href &&
+        previous.editor === editor && editor && read()));
     const ownsDraft = () =>
       previous &&
       previous.url === location.href &&
@@ -492,6 +496,7 @@ function execute({
       if (!row) throw Error("No matching composer suggestion");
       const before = raw();
       const url = location.href;
+      const held = heldBefore();
       globalThis.dexterDraft = null;
       row.click();
       // T3 renders mentions asynchronously. Never adopt unrelated later edits.
@@ -509,7 +514,7 @@ function execute({
         )
           return cancel();
         if (raw() !== before && read()) {
-          globalThis.dexterDraft = { editor, url, text: read() };
+          globalThis.dexterDraft = { editor, url, text: read(), manual: held };
         } else if (remaining) {
           return setTimeout(() => capture(remaining - 1), 25);
         }
@@ -532,6 +537,7 @@ function execute({
       // changed composer when T3 handled Tab and retained focus.
       const url = location.href;
       const before = read();
+      const held = heldBefore();
       const controller = new AbortController();
       const { signal } = controller;
       const cancel = () => controller.abort();
@@ -563,7 +569,7 @@ function execute({
                 return cancel();
               const text = read();
               if (!text || text === before) return setTimeout(capture, 25);
-              globalThis.dexterDraft = { editor, url, text, token };
+              globalThis.dexterDraft = { editor, url, text, manual: held, token: held ? undefined : token };
               resolve(true);
               cancel();
             };
@@ -573,7 +579,7 @@ function execute({
         );
       });
       globalThis.dexterTab = { done, cancel };
-      return { tab: true };
+      return { tab: true, manual: held };
     }
     if (action === "hints") {
       document.activeElement?.blur();
@@ -679,7 +685,7 @@ function execute({
       text = (claude ? "/" : "$") + text;
     }
     if (["draft", "composer", "skill"].includes(action)) {
-      const ownsExisting = read() && ownsDraft();
+      const held = !!routing || heldBefore();
       editor.focus();
       if (document.activeElement !== editor) throw Error("Cannot focus draft");
       if (choosing) token = undefined;
@@ -697,7 +703,6 @@ function execute({
       const expected = (before + addition).trim();
       document.execCommand("insertText", false, addition);
       if (read() !== expected) throw Error("Check draft");
-      const held = !!(routing || manual || (ownsExisting && previous.manual));
       globalThis.dexterDraft = {
         manual: held,
         editor,
@@ -952,7 +957,7 @@ async function route(message) {
   }
   if (message.routing && action === "inspect") unresolved = true;
   if (["hold", "cancel", "discard"].includes(action)) unresolved = false;
-  if (unresolved && action === "draft" && !message.routing)
+  if (unresolved && ["draft", "tabKey"].includes(action) && !message.routing)
     message = {
       ...message,
       token: undefined,
@@ -1085,7 +1090,7 @@ async function dispatch(message, scheduled, { job, source }) {
   }
   if (action === "tabKey" && result.result?.tab) {
     port.postMessage("\t");
-    if (!message.token) return;
+    if (!message.token && !result.result.manual) return;
     const [completion] = await chrome.scripting.executeScript({
       target: { tabId: tabs[index].id, documentIds: [result.documentId] },
       func: () => globalThis.dexterTab?.done,
@@ -1127,7 +1132,7 @@ async function dispatch(message, scheduled, { job, source }) {
     else throw Error("Draft no longer available");
   }
   if (source?.routing || result.result?.manual) unresolved = false;
-  if (action === "draft" && result.result?.manual) {
+  if (result.result?.manual) {
     return status(
       "MAN",
       (message.fallback ? message.fallback + " " : "") +
