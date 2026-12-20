@@ -256,3 +256,93 @@ def test_empty_history_and_recency():
     bridge = Bridge(0, lambda _: None)
     assert bridge.start(command("Most recent thread"))["recent"] == "yes"
     assert "recent" not in bridge.start(command("Switch to thread named Speech"))
+
+
+@pytest.mark.parametrize(
+    ("phrase", "expected"),
+    [
+        ("Okay, could you please take me to the next T three thread, thanks?", "next"),
+        ("Dexter, switch to the previous tab please", "prevTab"),
+        ("Please scroll down", "down"),
+        ("Open the sidebar please", "showSidebar"),
+        ("Please switch to the next thred", "next"),
+        ("Previus tab", "prevTab"),
+        ("Show the sidebr", "showSidebar"),
+    ],
+)
+def test_conversational_navigation(phrase: str, expected: str):
+    def unexpected(_: str) -> str:
+        raise AssertionError("remote classification")
+
+    router = Router(awake=True, automatic=True, classify=unexpected)
+    assert router.route(phrase) == {"action": expected}
+
+
+def test_unmarked_title_and_local_suggestions():
+    nav = Navigator(port=8091)
+    row = replace(B, title="Dexter PR Manager")
+    exact = command("Switch to Thread Dexter PR Manager")
+    assert exact == {
+        "action": "inspect",
+        "intent": "find",
+        "target": "dexter pr manager",
+    }
+    assert nav.resolve(exact, [A, row]) == {"action": "selectThread", "id": "2"}
+    with patch("dexter.navigation.infer") as model:
+        typo = command("Could you jump to the thread Dexter PR Managr please?")
+        answer = nav.resolve(typo, [A, row])
+        model.assert_not_called()
+    assert answer["action"] == "notice"
+    assert "choose thread" in answer["text"] and row.title in answer["text"]
+    assert nav.resolve(command("choose thread one"), [A, row])["id"] == row.id
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Please switch to thread",
+        "Please switch to thred Dexter PR Manager",
+        "Show me the thread named",
+        "Switch to the thread called",
+        "Please switch to a different tab",
+        "Please choose thread seven",
+        "Switch to the next thread or previous thread",
+        "Please switch to the Release thread",
+        "Switch to thread named " + "long " * 40,
+    ],
+)
+def test_attempts_never_become_prompts(phrase: str):
+    router = Router(awake=True, automatic=True)
+    reply = router.route(phrase)
+    assert reply and reply["action"] == "feedback" and "token" not in reply
+    assert "Dictate literally" in reply["text"]
+
+
+def test_similar_actions_need_a_margin():
+    from dexter.navigation import SAFE, rank
+
+    assert len({name for _, name in rank("show the sidebr")}) == len(SAFE)
+    with patch.dict(SAFE, {"hideSidebar": ("show the sideba",)}):
+        assert command("show the sidebr")["action"] == "feedback"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Please send it",
+        "Discard drafft",
+        "Please press enter",
+        "Please control W",
+        "Please open palette",
+        "Please enable auto send",
+        "Please select that",
+        "Show lines",
+        "Previous tag",
+        "Switch to the previous tag",
+        "Show me the code for the next tab",
+        "Implement switch to thread Dexter PR Manager",
+        "Please switch to thread local storage for caching",
+    ],
+)
+def test_conversation_does_not_expand_sensitive_controls(phrase: str):
+    assert command(phrase) == {"action": "draft", "text": phrase}

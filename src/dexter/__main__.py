@@ -126,8 +126,26 @@ def emit(message: dict[str, str]) -> None:
 def main(args: Sequence[str] | None = None) -> None:
     parser = ArgumentParser()
     parser.add_argument("-v", "--version", action="version", version=__version__)
-    parser.add_argument("mode", nargs="?", default="help")
+    parser.add_argument(
+        "mode",
+        nargs="?",
+        default="help",
+        help="install, download, simulate, diagnose or listen",
+    )
     options = parser.parse_args(args)
+    if options.mode == "diagnose":
+        diagnostic = Router(awake=True, automatic=True)
+        for line in sys.stdin:
+            trace: dict[str, str | float] = {}
+            result = diagnostic.route(line, trace) or {"action": "sleeping"}
+            trace["decision"] = result["action"]
+            for name in ("intent", "target", "option"):
+                if name in result:
+                    trace[name] = result[name]
+            if "token" in result:
+                trace["automatic"] = "armed"
+            print(json.dumps(trace), flush=True)
+        return
     if options.mode == "install":
         install()
         return

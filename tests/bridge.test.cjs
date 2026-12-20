@@ -1270,3 +1270,16 @@ test("Cancel dismisses live link hints before touching the draft", () => {
   assert.equal(b.editor.value, "Keep me");
   assert.equal(b.context.dexterDraft.text, "Keep me");
 });
+
+test("routing feedback interrupts sending without a sidebar inspection", async () => {
+  const b = sidebar();
+  const box = { style: {}, setAttribute() {}, remove() {} };
+  b.context.document.createElement = () => box;
+  b.context.document.body = { append(node) { assert.equal(node, box); } };
+  await b.route({ action: "draft", text: "Keep me", token: "old" });
+  await b.route({ action: "feedback", text: "Repeat the title" });
+  assert.equal(box.textContent, "Repeat the title");
+  await b.route({ action: "autoSend", token: "old" });
+  assert.equal(b.sent(), 0);
+  assert.equal(b.editor.value, "Keep me");
+});

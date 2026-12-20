@@ -513,11 +513,17 @@ function execute({
         return;
       }
     }
-    if (!t3 || document.querySelector("dialog[open], [aria-modal=true]"))
+    if (
+      action !== "feedback" &&
+      (!t3 || document.querySelector("dialog[open], [aria-modal=true]"))
+    )
       throw Error("Open local T3 first");
-    if (action === "notice") {
+    if (action === "notice" || action === "feedback") {
       const prior = globalThis.dexterSnapshot;
-      if (!prior || prior.request !== request || prior.url !== location.href)
+      if (
+        action === "notice" &&
+        (!prior || prior.request !== request || prior.url !== location.href)
+      )
         throw Error("Thread changed");
       globalThis.dexterSnapshot = null;
       const box = document.createElement("div");

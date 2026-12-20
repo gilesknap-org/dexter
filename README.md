@@ -199,6 +199,14 @@ Use `uv run dexter simulate` (one utterance per line) or `uv run dexter listen`
 (microphone) to print actions without controlling Chrome. Run `uv run pytest`,
 `uv run pyright src tests` and `node --test tests/bridge.test.cjs` for checks.
 
+For an offline routing trace, run `uv run dexter diagnose` and type one
+utterance per line. It starts awake with automatic sending enabled in memory
+and uses default phrases. Each JSON line shows the normalized phrase, match
+method and decision, including any thread target or potential automatic
+send. Fuzzy matches also show the candidate, similarity out of 100 and gap
+to the next distinct action. No microphone, models, browser or keyboard
+are used. An inspect decision needs the live sidebar to resolve a title.
+
 ## Local T3 conversation
 
 Wake Dexter in a focused English T3 tab. Pause between requests. The Chrome
@@ -208,7 +216,8 @@ not answer or run a tool. Try these requests.
 - “Show the sidebar”, “hide thread details”, “toggle the sidebar” or
   “open a new thread”. New thread clicks T3's main sidebar button and uses its
   configured default project behaviour.
-- “Switch to the Release T3 thread” or “switch to thread named Speech in Dexter”.
+- “Switch to thread Dexter PR Manager”, “switch to the Release T3 thread”
+  or “switch to thread named Speech in Dexter”.
   The latter includes the displayed project name.
 - “Take me back to the thread about microphone latency” searches for
   “microphone latency”. If that fails, the optional local model sees the
@@ -222,7 +231,14 @@ not answer or run a tool. Try these requests.
   “Which threads need input?” looks for Input, Approval and Needs you.
   Waiting alone doesn't establish that a human must act.
 
-Use “called”, “named” or “T3” for a title, as in “switch to the thread called main”.
+Try “could you please switch to the previous tab?” or “next thread please”.
+Dexter strips conversational wording for navigation only. For short navigation
+commands it also checks spelling locally with RapidFuzz. It requires at least
+88/100 similarity and a six-point lead over the next action. Close calls
+ask you to repeat the command. Keyboard shortcuts, sending, discarding,
+selecting a result and creating a thread never use spelling correction.
+
+For a title that sounds like code, use “switch to the thread called main”.
 “Go back to thread safety” stays in your prompt.
 “Switch to the main thread”, “what is running?” and “show me the one where
 the tests fail” remain ordinary prompts. To dictate an exact command, say
@@ -237,13 +253,15 @@ that utterance. Repeat the command
 after the prompt closes. “Confirm” cannot choose a thread, and opening a
 shortcut prompt clears the displayed thread choices.
 
-Read the answer in T3. For duplicates, partial names, tied ages and model
+Read the answer in T3. For duplicates, partial names, spelling matches, tied ages and model
 suggestions, say “choose thread one” through “choose thread five” within
 30 seconds. Repeat with a more specific name if the right choice is missing.
 Only a unique exact name, history destination, unique recent result or
 explicit choice can directly select a row. Ordinary coding requests such
 as “implement a thread switcher” remain dictation. Use the forms above.
-Unrecognised phrasing may become a prompt, especially with auto-send on.
+Recognised incomplete requests such as “switch to thread” display guidance
+and cancel pending sends. Other unrecognised phrasing may still become a
+prompt, especially with auto-send on.
 
 You can switch threads or start a new one with an unsent draft. T3 manages
 each thread’s draft. Dexter leaves the content alone, cancels automatic and

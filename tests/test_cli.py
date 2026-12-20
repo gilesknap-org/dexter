@@ -86,3 +86,23 @@ def test_local_port_disables_remote_classifier(tmp_path: Path):
             (tmp_path / "llama-port").write_text(port)
             cli.main(["simulate"])
         remote.assert_not_called()
+
+
+def test_diagnose():
+    import json
+
+    lines = subprocess.check_output(
+        [sys.executable, "-m", "dexter", "diagnose"],
+        input=(
+            "Please next thred\nSwitch to thread Dexter PR Manager\n"
+            "Dictate literally send it\nPlease switch to thread\n"
+        ),
+        text=True,
+    )
+    typo, title, literal, unclear = map(json.loads, lines.splitlines())
+    assert typo["normalized"] == "next thred"
+    assert typo["decision"] == "next" and typo["match"] == "fuzzy"
+    assert typo["confidence"] >= 88 and typo["margin"] >= 6
+    assert title["target"] == "dexter pr manager"
+    assert literal["decision"] == "draft" and "automatic" not in literal
+    assert unclear["decision"] == "feedback" and "automatic" not in unclear

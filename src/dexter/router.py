@@ -182,7 +182,11 @@ class Router:
             [list(v[:1]) for v in navigation.COMMANDS.values()]
         )
         groups["T3 navigation"].append(
-            ["Switch to thread named …", "Take me to the thread about …"]
+            [
+                "Switch to thread …",
+                "Switch to thread named …",
+                "Take me to the thread about …",
+            ]
         )
         groups["T3 navigation"].append(
             ["Choose thread one", "Choose thread two (up to five)"]
@@ -228,8 +232,12 @@ class Router:
                 return False
         return False
 
-    def route(self, text: str) -> dict[str, str] | None:
+    def route(
+        self, text: str, trace: navigation.Trace | None = None
+    ) -> dict[str, str] | None:
         key = normalize(text)
+        if trace is not None:
+            trace.update(normalized=key, match="exact")
         if response := self.shortcuts.speech(key):
             return response
         if self.awake and (
@@ -237,6 +245,8 @@ class Router:
                 r"^\s*dictate\s+literally\b[,:.?!]?\s+(.+)", text, re.I | re.S
             )
         ):
+            if trace is not None:
+                trace["match"] = "literal"
             return {"action": "draft", "text": literal[1].strip()}
         if key == normalize(self.sleep):
             self.awake = False
@@ -287,7 +297,11 @@ class Router:
             ):
                 return {"action": "click", "text": hint}
             return {"action": "unknown"}
-        if local := navigation.request(key):
+        option = menu_option(key)
+        nav_key = key.removeprefix(prefix)
+        if normalize(self.wake) == "hey dexter":
+            nav_key = nav_key.removeprefix("dexter ")
+        if not option and (local := navigation.request(nav_key, trace)):
             return local
         if (
             self.classify
@@ -297,10 +311,14 @@ class Router:
         ):
             action = self.classify(text)
             if action in ACTIONS:
+                if trace is not None:
+                    trace["match"] = "classifier"
                 return {"action": action}
+        if trace is not None:
+            trace["match"] = "menu" if option else "dictation"
         draft = {"action": "draft", "text": text.strip()}
         # Only the focused browser knows whether suggestions are open.
-        if option := menu_option(key):
+        if option:
             draft["option"] = option
         if self.automatic and complete(text):
             draft["token"] = secrets.token_hex(12)

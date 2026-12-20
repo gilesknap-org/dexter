@@ -63,7 +63,7 @@ def test_short_navigation_only():
     }
     for forbidden in ("send", "discard", "click", "draft"):
         router.classify = lambda _, value=forbidden: value
-        text = "Please scroll down"
+        text = "Please scroll a bit further down"
         assert router.route(text) == {"action": "draft", "text": text}
 
 
