@@ -11,7 +11,7 @@ from argparse import ArgumentParser
 from collections.abc import Sequence
 from importlib import import_module
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from typing import Any
 
 from . import __version__
@@ -40,7 +40,7 @@ def install() -> None:
     print(f"Load unpacked {extension} in chrome://extensions (ID {ident})")
 
 
-def keyboard() -> None:
+def keyboard(busy: Event) -> None:
     """Accept only short Vimium hints from the extension, never arbitrary keys."""
     import re
 
@@ -66,6 +66,10 @@ def keyboard() -> None:
                     "composer-unavailable",
                     "send-cancelled",
                 ):
+                    if hint == "thread-busy":
+                        busy.set()
+                    else:
+                        busy.clear()
                     status(hint)
                     continue
                 if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!", hint):
@@ -121,9 +125,10 @@ def main(args: Sequence[str] | None = None) -> None:
 
         router.classify = classifier()
     preference = CONFIG / "automatic-sending"
+    busy = Event()
     if native:
         router.automatic = preference.exists()
-        Thread(target=keyboard, daemon=True).start()
+        Thread(target=keyboard, args=(busy,), daemon=True).start()
         status("starting")
     gate = None
     if options.mode == "simulate":
@@ -131,7 +136,7 @@ def main(args: Sequence[str] | None = None) -> None:
     else:
         from .speech import SilenceGate, listen
 
-        gate = SilenceGate()
+        gate = SilenceGate(busy)
         lines = listen(
             gate,
             emit if native else None,

@@ -1,5 +1,5 @@
 // Chrome serializes this function into the active tab's isolated world.
-function execute({ action, text, token }) {
+function execute({ action, text, token, retryId }) {
   try {
     if (!document.hasFocus()) throw Error("Focus Chrome first");
     const help = globalThis.dexterHelp;
@@ -182,6 +182,12 @@ function execute({ action, text, token }) {
       return;
     }
     if (!ownsDraft()) throw Error("No matching Dexter draft");
+    if (
+      retryId &&
+      (previous.retryId !== retryId ||
+        previous.entry !== globalThis.navigation?.currentEntry?.key)
+    )
+      throw Error("Draft changed while waiting");
     if (action === "discard") {
       editor.focus();
       if (document.activeElement !== editor) throw Error("Cannot select draft");
@@ -192,30 +198,37 @@ function execute({ action, text, token }) {
       if (action === "autoSend" && (!token || previous.token !== token))
         throw Error("Draft changed");
 
-      const send = [...form.querySelectorAll("button")].find(
-        (b) =>
-          b.checkVisibility() &&
-          !b.disabled &&
-          b.getAttribute("aria-disabled") !== "true" &&
-          b.getAttribute("aria-busy") !== "true" &&
-          /^(Send|Send message|Submit message)$/i.test(
-            b.getAttribute("aria-label") || b.innerText.trim(),
-          ),
+      const buttons = [...form.querySelectorAll("button")].filter((b) =>
+        b.checkVisibility(),
       );
-      if (
-        !send &&
-        [...form.querySelectorAll("button")].some(
-          (b) =>
-            b.checkVisibility() &&
-            /^(Queue|Steer) message$/i.test(b.getAttribute("aria-label") || ""),
-        )
-      )
-        throw Error("Thread busy. Wait for T3 to finish, then say Send it.");
-      if (!send)
-        throw Error(
-          "No enabled Send or Submit message button. Check whether T3 is busy.",
-        );
+      const label = (b) => (b.getAttribute("aria-label") || b.innerText).trim();
+      const busy = buttons.some((b) =>
+        /^(Queue|Steer) message$/i.test(label(b)),
+      );
+      const send = buttons.find((b) =>
+        /^(Send|Send message|Submit message)$/i.test(label(b)),
+      );
+      const enabled =
+        send &&
+        !send.disabled &&
+        send.getAttribute("aria-disabled") !== "true" &&
+        send.getAttribute("aria-busy") !== "true";
+      if (busy || (retryId && send && !enabled)) {
+        if (!retryId) {
+          previous.retryId = crypto.randomUUID();
+          // Even editing and then restoring identical text cancels this request.
+          const invalidate = () => {
+            delete previous.retryId;
+          };
+          editor.addEventListener("input", invalidate, { once: true });
+          previous.entry = globalThis.navigation?.currentEntry?.key;
+        }
+        return { busy: previous.retryId };
+      }
+      if (!enabled) throw Error("No enabled Send or Submit message button.");
+      globalThis.dexterDraft = null;
       send.click();
+      return { clicked: true };
     }
     globalThis.dexterDraft = null;
   } catch (error) {
@@ -225,27 +238,75 @@ function execute({ action, text, token }) {
 
 let port;
 let pending;
+let waiting;
+let generation = 0;
+
+// A single timer in the native-connected worker. No independent page timer
+// can keep submitting after the user stops Dexter or changes tabs.
+function scheduleRetry(job) {
+  waiting = job;
+  status("BUSY", "Waiting for T3 to finish. Say Wait to cancel.");
+  port?.postMessage("thread-busy");
+  async function check() {
+    if (waiting !== job) return;
+    try {
+      const [result] = await chrome.scripting.executeScript({
+        target: { tabId: job.tab, documentIds: [job.documentId] },
+        func: execute,
+        args: [job.message],
+      });
+      if (waiting !== job) return;
+      if (result.error || result.result?.failure)
+        throw Error(result.result?.failure || result.error.message);
+      if (result.result?.busy === job.message.retryId) {
+        job.timer = setTimeout(check, 1000);
+        return;
+      }
+      if (!result.result?.clicked) throw Error("Draft no longer available");
+      waiting = undefined;
+      sent();
+    } catch (error) {
+      if (waiting !== job) return;
+      waiting = undefined;
+      reportFailure(error);
+    }
+  }
+  job.timer = setTimeout(check, 1000);
+}
+
+function sent() {
+  port?.postMessage("send-clicked");
+  status("SENT", "Clicked the T3 send button");
+}
 let automatic = false;
 function reportFailure(error) {
   const msg = error.message || "";
-  const code = msg.startsWith("Thread busy")
-    ? "thread-busy"
-    : /draft/i.test(msg)
-      ? "draft-mismatch"
-      : msg.startsWith("No enabled")
-        ? "send-unavailable"
-        : "composer-unavailable";
+  const code = /draft/i.test(msg)
+    ? "draft-mismatch"
+    : msg.startsWith("No enabled")
+      ? "send-unavailable"
+      : "composer-unavailable";
   port?.postMessage(code);
   status("?", msg);
 }
 function interrupt() {
-  if (pending) {
+  generation++;
+  if (waiting) clearTimeout(waiting.timer);
+  if (pending || waiting) {
     status(automatic ? "AUTO" : "ON", "Automatic send cancelled");
     port?.postMessage("send-cancelled");
   }
   pending = undefined;
+  waiting = undefined;
 }
 chrome.tabs.onActivated.addListener(interrupt);
+chrome.tabs.onUpdated.addListener((tab, changes) => {
+  if (
+    (waiting?.tab === tab || pending?.tab === tab) &&
+    (changes.url || changes.status === "loading")
+  )
+    interrupt();
+});
 chrome.windows.onFocusChanged.addListener(interrupt);
 
 function status(text, title) {
@@ -267,9 +328,11 @@ async function route(message) {
   if (action === "sleep") return status("ZZ", "Listening for wake phrase");
   status(automatic ? "AUTO" : "ON", "Dexter listening");
   if (action === "wake") return;
+  const current = generation;
   const win = await chrome.windows.getLastFocused();
   if (!win.focused) throw Error("Focus Chrome first");
   const tabs = await chrome.tabs.query({ windowId: win.id });
+  if (current !== generation) return;
   const index = tabs.findIndex((tab) => tab.active);
   if (index < 0) throw Error("No active tab");
   if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return;
@@ -299,12 +362,19 @@ async function route(message) {
     func: execute,
     args: [message],
   });
+  if (current !== generation) return;
   if (typeof result.result === "string") port.postMessage(result.result);
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
   if (action === "send" || action === "autoSend") {
-    port?.postMessage("send-clicked");
-    status("SENT", "Clicked the T3 send button");
+    if (result.result?.busy && result.documentId) {
+      scheduleRetry({
+        tab: tabs[index].id,
+        documentId: result.documentId,
+        message: { ...message, retryId: result.result.busy },
+      });
+    } else if (result.result?.clicked) sent();
+    else throw Error("Draft no longer available");
   }
   if (action === "draft" && message.token) {
     pending = { tab: tabs[index].id, token: message.token };

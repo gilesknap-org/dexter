@@ -72,8 +72,16 @@ The Chrome listener remembers your choice across sleep and restarts in
 ~/.config/dexter/automatic-sending. AUTO indicates automatic sending is on.
 SENT means Dexter clicked the send button. Check T3 for delivery.
 Changing tabs or windows cancels a pending send. Only an unchanged Dexter draft
-with a normal Send or Submit message action can be sent. Busy threads with
-Queue or Steer controls require manual interaction.
+with a normal Send or Submit message action can be sent. When T3 offers
+Queue or Steer, Dexter shows **BUSY** and checks the original tab once a
+second. Both “Send it” and automatic submission wait for the ordinary submit
+button. Keep the same thread and tab focused. Dexter never clicks Queue or
+Steer. **SENT** means the button was clicked, not that the agent acknowledged it.
+
+Say **“Wait”** or **“Cancel send”** to keep the draft without submitting it.
+New speech, draft edits, navigation, losing focus and stopping Dexter cancel
+a deferred send. A newly dictated continuation can start a fresh automatic
+countdown. The wait is in memory and does not survive a restart.
 
 This is a local punctuation and silence heuristic. A long pause may submit
 an unfinished thought. Short fragments and trailing connectors can leave a draft unsent.

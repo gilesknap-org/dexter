@@ -8,6 +8,7 @@ import time
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from threading import Event
 from typing import Any
 
 import numpy as np
@@ -63,7 +64,8 @@ def recognize_wake(
 class SilenceGate:
     """Require both real time and fresh quiet audio after transcription."""
 
-    def __init__(self) -> None:
+    def __init__(self, busy: Event | None = None) -> None:
+        self.busy = busy or Event()
         self.token = ""
         self.frames = 0
         self.start = 0.0
@@ -74,6 +76,10 @@ class SilenceGate:
         self.start = time.monotonic()
 
     def update(self, talking: bool) -> dict[str, str] | None:
+        if talking and self.busy.is_set():
+            self.busy.clear()
+            self.token = ""
+            return {"action": "speech"}
         if not self.token:
             return None
         if talking:
@@ -135,7 +141,7 @@ def listen(
                 vad.accept_waveform(
                     np.frombuffer(block, dtype="<i2").astype("float32") / 32768
                 )
-                if gate and notify and gate.token:
+                if gate and notify and (gate.token or gate.busy.is_set()):
                     event = gate.update(vad.is_speech_detected() or not vad.empty())
                     if event:
                         notify(event)

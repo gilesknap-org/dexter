@@ -162,3 +162,17 @@ def test_phrase_help_uses_live_vocabulary_and_never_arms_send():
                 for alias in aliases:
                     assert (r.route(alias) or {})["action"] == expected
     assert (r.route("Explain how to show phrases") or {})["action"] == "draft"
+
+
+def test_speech_interrupts_busy_wait_without_an_auto_send_token():
+    from threading import Event
+
+    from dexter.speech import SilenceGate
+
+    busy = Event()
+    gate = SilenceGate(busy)
+    busy.set()
+    assert gate.update(False) is None
+    assert gate.update(True) == {"action": "speech"}
+    assert not busy.is_set()
+    assert gate.update(True) is None
