@@ -368,6 +368,8 @@ function execute({
           "Failed",
           "Ready",
           "Stopped",
+          "Woke",
+          "Unsent draft",
         ].includes(parts[0])
           ? parts.shift()
           : "";

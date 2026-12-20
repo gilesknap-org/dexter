@@ -161,7 +161,7 @@ not answer or run a tool. Try these requests.
 - “Show the sidebar”, “hide thread details”, “toggle the sidebar” or
   “open a new thread”. New thread clicks T3's main sidebar button and uses its
   configured default project behaviour.
-- “Switch to the Release T3 thread” or “switch to thread Speech in Dexter”.
+- “Switch to the Release T3 thread” or “switch to thread named Speech in Dexter”.
   The latter includes the displayed project name.
 - “Take me back to the thread about microphone latency” searches for
   “microphone latency”. If that fails, the optional local model sees the
@@ -175,7 +175,8 @@ not answer or run a tool. Try these requests.
   “Which threads need input?” looks for Input, Approval and Needs you.
   Waiting alone doesn't establish that a human must act.
 
-Say “switch to the thread called main” for a title that sounds like code.
+Use “called”, “named” or “T3” for a title, as in “switch to the thread called main”.
+“Go back to thread safety” stays in your prompt.
 “Switch to the main thread”, “what is running?” and “show me the one where
 the tests fail” remain ordinary prompts. To dictate an exact command, say
 **“Dictate literally, open a new thread”**. Dexter puts “open a new thread”

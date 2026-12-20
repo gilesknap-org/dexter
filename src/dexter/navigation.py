@@ -70,13 +70,13 @@ def request(key: str) -> Message | None:
     if re.fullmatch(r"choose thread (one|two|three|four|five|[1-5])", phrase):
         return {"action": "inspect", "intent": phrase}
     move = re.fullmatch(
-        r"(switch to|jump to|take me (?:back )?to|go (?:back )?to|bring up"
+        r"(?:switch to|jump to|take me (?:back )?to|go (?:back )?to|bring up"
         r"|open|show me) (?:the )?(.+)",
         phrase,
     )
     if not move:
         return None
-    verb, subject = move.groups()
+    subject = move[1]
     # A suffix such as "worker thread" commonly refers to code. Require
     # explicit T3 context here, except for established relative commands.
     suffix = re.fullmatch(r"(t3 )?(.+?)( t3)? thread", subject)
@@ -93,7 +93,7 @@ def request(key: str) -> Message | None:
         if not match:
             return None
         target = match[3]
-        if not match[1] and not match[2] and verb in ("show me", "open"):
+        if not match[1] and not match[2]:
             if not target.startswith(("about ", "where ", "working on ")):
                 return None
         if match[2]:

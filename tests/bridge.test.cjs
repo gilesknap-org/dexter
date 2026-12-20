@@ -531,7 +531,7 @@ test("disconnect while document verification is in flight invalidates the result
   assert.deepEqual(b.messages, ["shown:abc", "dismiss:abc"]);
 });
 
-function sidebar(b = busyBrowser()) {
+function sidebar(b = busyBrowser(), status = "Input") {
   const messages = [],
     clicks = [];
   const c = b.context;
@@ -574,7 +574,7 @@ function sidebar(b = busyBrowser()) {
   }
   const rows = [
     row("one", "Build, test", "Working", true),
-    row("two", "Speech", "Input", false),
+    row("two", "Speech", status, false),
   ];
   const selectors = {
     '[data-app-sidebar] [data-thread-item] [data-sidebar-row][role="button"][aria-label]':
@@ -731,4 +731,14 @@ test("age ticks only invalidate activity-dependent selections", async () => {
   b.rows[1].dataset.sidebarRow = "other";
   await assert.rejects(select(), /Sidebar changed/);
   assert.deepEqual(b.clicks, ["two"]);
+});
+
+test("T3 keeps wake and draft labels separate from project names", async () => {
+  for (const status of ["Woke", "Unsent draft"]) {
+    const b = sidebar(busyBrowser(), status);
+    await b.route({ action: "inspect", request: "request" });
+    const row = b.messages[0].rows[1];
+    assert.equal(row.project, "Dexter");
+    assert.equal(row.status, status);
+  }
 });

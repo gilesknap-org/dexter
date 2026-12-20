@@ -47,7 +47,10 @@ def test_context():
         == "notice"
     )
     assert nav.resolve(command("Choose thread two"), rows)["id"] == "3"
-    assert nav.resolve(command("Switch to thread Speech in Dexter"), rows)["id"] == "2"
+    assert (
+        nav.resolve(command("Switch to thread named Speech in Dexter"), rows)["id"]
+        == "2"
+    )
     assert nav.resolve(command("Most recent thread"), rows)["id"] == "2"
     other = [replace(A, current=False), replace(B, current=True), C]
     assert nav.resolve(command("Go back"), other)["id"] == "1"
@@ -125,7 +128,7 @@ def test_bridge():
         "go back",
         "show sidebar",
         "new thread",
-        "switch to thread Speech",
+        "switch to thread named Speech",
     ],
 )
 def test_shortcut_takes_precedence(phrase: str):
@@ -171,6 +174,8 @@ def test_navigation_help():
 @pytest.mark.parametrize(
     "text",
     [
+        "Switch to thread local storage",
+        "Go back to thread safety",
         "Switch to the main thread.",
         "Take me to the worker thread",
         "Jump to the UI thread",
@@ -250,4 +255,4 @@ def test_empty_history_and_recency():
         assert f"No {direction} history" in result["text"]
     bridge = Bridge(0, lambda _: None)
     assert bridge.start(command("Most recent thread"))["recent"] == "yes"
-    assert "recent" not in bridge.start(command("Switch to thread Speech"))
+    assert "recent" not in bridge.start(command("Switch to thread named Speech"))
