@@ -334,10 +334,10 @@ class Router:
         if self.is_wake_phrase(key):
             self.awake = True
             return {"action": "wake"}
-        # Only allow navigation when waking, never Send or Discard.
+        # Wake-prefixed send commands require an already awake listener.
         prefix = normalize(self.wake) + " "
         spoken = key.removeprefix(prefix)
-        if self.awake and self.wake == "Hey Dexter":
+        if self.awake and normalize(self.wake) == "hey dexter":
             spoken = spoken.removeprefix("dexter ")
         if self.awake and spoken == "send":
             return {"action": "sendHint"}

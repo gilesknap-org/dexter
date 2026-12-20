@@ -20,6 +20,16 @@ def test_short_send():
     assert Router().route("Hey Dexter, send it") is None
 
 
+def test_lowercase_wake_send_commands_require_awake_listener():
+    r = Router(wake="hey dexter", hybrid=True, automatic=True)
+    assert r.route("Dexter, send it") is None
+    assert r.route("Hey Dexter, send now") is None
+    assert command(r, "Dexter") == {"action": "wake"}
+    assert command(r, "Dexter, send it") == {"action": "send"}
+    assert command(r, "Dexter, send now") == {"action": "send"}
+    assert command(r, "Dexter, send") == {"action": "sendHint"}
+
+
 def test_choices():
     for click in [True, False]:
         r = Router(awake=True, hybrid=True)
@@ -40,8 +50,16 @@ def test_choices():
         ]
         if click:
             b.receive({"request": m["request"], "document": "wrong", "picked": 1})
+            click_data = {"request": m["request"], "document": "d", "picked": 1}
+            b.receive({**click_data, "request": "stale"})
+            expires = b.navigator.expires
+            b.navigator.expires = 0
+            b.receive(click_data)
+            b.navigator.expires = expires
             assert len(out) == 1
-            b.receive({"request": m["request"], "document": "d", "picked": 1})
+            b.receive(click_data)
+            b.receive(click_data)
+            assert len(out) == 2
             second = out[-1]
         else:
             second = b.start(command(r, "Choose thread one."))

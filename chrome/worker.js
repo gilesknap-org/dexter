@@ -1104,6 +1104,8 @@ function execute({
       }
       const addition = (/\S$/.test(before) ? " " : "") + text;
       const expected = (before + addition).trim();
+      // The insertion fires input synchronously. Retire the old edit listener first.
+      globalThis.dexterDraft = null;
       document.execCommand("insertText", false, addition);
       if (action === "draft" ? read() !== expected : queryValue() !== before + addition)
         throw Error("Check draft");

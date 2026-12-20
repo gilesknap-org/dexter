@@ -71,6 +71,21 @@ function browser(label = "Send message") {
   return { context, editor, click, sent: () => sent, run: context.execute };
 }
 
+test("appending dictation does not report a keyboard edit", () => {
+  const b = browser();
+  b.run({ action: "draft", text: "Review", token: "first" });
+  const prior = b.context.dexterDraft;
+  b.context.document.execCommand = (_cmd, _ui, value) => {
+    b.editor.value += value;
+    b.editor.input();
+  };
+  b.run({ action: "draft", text: "the patch", token: "second" });
+  assert.equal(b.editor.value, "Review the patch");
+  assert.ok(!prior.edited);
+  b.editor.input();
+  assert.equal(b.context.dexterDraft.edited, true);
+});
+
 test("draft pauses append and Send cannot be replayed", () => {
   const b = browser();
   b.run({ action: "draft", text: "Review" });
