@@ -15,7 +15,7 @@ from threading import Event, Thread
 from typing import Any
 
 from . import __version__
-from .keys import KEY_NAMES, press_chord
+from .keys import KEY_NAMES, Shortcuts, press_chord
 from .router import Router
 
 CONFIG = Path.home() / ".config/dexter"
@@ -41,7 +41,7 @@ def install() -> None:
     print(f"Load unpacked {extension} in chrome://extensions (ID {ident})")
 
 
-def keyboard(busy: Event) -> None:
+def keyboard(busy: Event, shortcuts: Shortcuts | None = None) -> None:
     """Accept short Vimium hints and explicit control keys from the extension."""
     import re
 
@@ -75,8 +75,8 @@ def keyboard(busy: Event) -> None:
                         busy.clear()
                     status(hint)
                     continue
-                if isinstance(hint, str) and hint.startswith("key:"):
-                    press_chord(device, ev.ecodes.EV_KEY, keys, hint)
+                if isinstance(hint, str) and ":" in hint:
+                    press_chord(device, ev.ecodes.EV_KEY, keys, hint, shortcuts)
                     continue
                 if isinstance(hint, str) and re.fullmatch("[a-z]{1,4}|!|\t", hint):
                     for letter in hint:
@@ -134,7 +134,8 @@ def main(args: Sequence[str] | None = None) -> None:
     busy = Event()
     if native:
         router.automatic = preference.exists()
-        Thread(target=keyboard, args=(busy,), daemon=True).start()
+        router.shortcuts.chime = (CONFIG / "shortcut-chime").is_file()
+        Thread(target=keyboard, args=(busy, router.shortcuts), daemon=True).start()
         status("starting")
     gate = None
     if options.mode == "simulate":
