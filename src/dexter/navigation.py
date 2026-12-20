@@ -223,7 +223,12 @@ def request(
 ) -> Message | None:
     phrase = conversational(key)
     # Speech recognition can split “switch thread to <title>” at “two”.
-    phrase = re.sub(r"^switch thread (?:to|two) (?=\S)", "switch to thread ", phrase)
+    phrase = re.sub(
+        r"^switch (?:the )?(?:t3 )?threads? (?:to|two) "
+        r"(?:the )?(?:(?:t3 )?thread )?(?=\S)",
+        "switch to thread ",
+        phrase,
+    )
     if trace is not None:
         trace.update(normalized=phrase, match="pattern")
     panel_phrase = phrase.removesuffix(" for me")
@@ -283,6 +288,10 @@ def request(
                 result = {"action": "inspect", "intent": "find", "target": target}
                 if title[2]:
                     result["named"] = "yes"
+                elif move[1] == "switch to" and not target.startswith(
+                    ("about ", "where ", "working on ")
+                ):
+                    result["title_search"] = "yes"
                 return result
         elif suffix and (suffix[1] or suffix[3]) and len(phrase) <= 180:
             return {"action": "inspect", "intent": "find", "target": suffix[2]}
@@ -583,7 +592,13 @@ class Navigator:
                 literal = re.sub(r"^(?:about|where|working on) ", "", target)
                 confirm = literal != target
             matches = [r for r in rows if literal in (words(r.title), words(r.name))]
-            if not matches:
+            title_hits = [r for r in rows if f" {literal} " in f" {words(r.title)} "]
+            if title_hits and (not matches or command.get("title_search")):
+                matches = title_hits
+                confirm = (
+                    confirm or len(matches) != 1 or words(matches[0].title) != literal
+                )
+            if not matches and " in " in literal:
                 matches = [r for r in rows if f" {literal} " in f" {words(r.name)} "]
                 confirm = True
             if (
@@ -597,7 +612,7 @@ class Navigator:
                     for row in rows
                     if set(literal.split()) <= set(words(row.title).split())
                 ]
-            if not matches and len(literal) >= 4:
+            if not matches and rows:
                 scored = [
                     (
                         max(
@@ -608,17 +623,27 @@ class Navigator:
                     )
                     for r in rows
                 ]
-                matches = [
-                    r
-                    for score, r in sorted(scored, key=lambda pair: -pair[0])
-                    if score >= 78
-                ]
+                scored.sort(key=lambda pair: -pair[0])
                 confirm = True
-            if not matches and self.port:
-                matches = asyncio.run(
-                    asyncio.wait_for(infer(self.port, target, rows), 4)
-                )
-                confirm = True
+                # Keep weak guesses local and selectable even if inference fails.
+                if self.port and scored[0][0] < 70:
+                    try:
+                        matches = asyncio.run(
+                            asyncio.wait_for(infer(self.port, target, rows), 4)
+                        )
+                    except (
+                        httpx.HTTPError,
+                        TimeoutError,
+                        ValueError,
+                        KeyError,
+                        TypeError,
+                        IndexError,
+                        RecursionError,
+                    ):
+                        pass
+                if not matches:
+                    cutoff = min(50, scored[0][0])
+                    matches = [r for score, r in scored if score >= cutoff]
         if not matches:
             return notice(
                 "No matching sidebar thread. Show more threads or repeat the title."
@@ -631,8 +656,8 @@ class Navigator:
         self.choices = matches[:5]
         self.expires = time.monotonic() + 30
         return notice(
-            "Say choose thread one, two… "
-            + " / ".join(f"{i}. {r.name}" for i, r in enumerate(self.choices, 1))
+            "Say choose thread one, two…\n"
+            + "\n".join(f"{i}. {r.name}" for i, r in enumerate(self.choices, 1))
         )
 
 
@@ -692,6 +717,22 @@ class Bridge:
         request = data.get("request")
         if not isinstance(request, str) or not request:
             return
+        if "picked" in data:
+            number = data["picked"]
+            if (
+                type(number) is int
+                and 1 <= number <= 5
+                and request == self.choice_request
+                and data.get("document") == self.document
+                and not self.pending
+                and time.monotonic() < self.navigator.expires
+            ):
+                self.emit(
+                    self.start(
+                        {"action": "inspect", "intent": f"choose thread {number}"}
+                    )
+                )
+            return
         with self.lock:
             command = self.pending
             if command.get("request") == request:
@@ -702,6 +743,15 @@ class Bridge:
                 self.abandon(request)
             return
         if command.get("request") != request:
+            return
+
+        # The browser consumed this utterance locally. Resolve the silence gate
+        # without sending a sidebar snapshot or evaluating a model request.
+        if data.get("choosing") is True:
+            if command["intent"] == "route":
+                self.emit(
+                    {"action": "menuConsumed", "routing": "yes", "request": request}
+                )
             return
 
         def reply(message: Message) -> None:
@@ -751,6 +801,9 @@ class Bridge:
                 )
                 if self.choice_request:
                     answer["choices"] = "yes"
+                    answer["options"] = json.dumps(
+                        [[row.title, row.project] for row in self.navigator.choices]
+                    )
             except (
                 httpx.HTTPError,
                 TimeoutError,

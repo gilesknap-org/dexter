@@ -8,7 +8,7 @@ import pytest
 
 from dexter.intent import T3Resolver, corrections, eligible
 from dexter.navigation import Bridge, Navigator, Row
-from dexter.router import Router, complete
+from dexter.router import Router
 from dexter.speech import SilenceGate
 
 ROWS = [
@@ -303,9 +303,12 @@ def test_observe_manual_navigation_before_inference():
         "Move the blocking operation to a separate thread",
     ],
 )
-def test_discussion_is_manual_even_with_action_words(text: str):
+def test_discussion_and_ambiguous_requests(text: str):
     router = Router(awake=True, hybrid=True, automatic=True)
-    assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+    if text.startswith(("I want to see", "Show the details", "Restore my", "Go back")):
+        assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+    else:
+        assert (router.route(text) or {}).get("token")
 
 
 @pytest.mark.parametrize(
@@ -363,7 +366,8 @@ def test_programming_objects_are_not_targets(text: str):
     assert (
         action
         and action["action"] == "draft"
-        and bool(action.get("token")) == complete(text)
+        and action.get("token")
+        and action.get("sentence") == "yes"
     )
 
 
@@ -542,3 +546,55 @@ def test_abandon_after_rows_received():
     bridge.receive({"request": request, "abandoned": True})
     assert not gate.pending and not gate.original
     assert not gate.resolved({"request": request})
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I want to close the sidebar because it is in the way",
+        "Let's close the sidebar because it is in the way",
+        "I'd like to switch threads because this one is stuck",
+        "I need to go back to the last thread because I forgot something",
+        "Take me to the router thread because I need to check",
+        "Bring up the sidebar because I need it",
+        "Move to the next thread because this one is done",
+        "Return to the previous thread because I need it",
+        "Take me back because I clicked the wrong thread",
+        "Close the sidebar because it is in the way",
+        "Discard the draft because it is wrong",
+        "Close this thread, the reason is it is done",
+        "Could you please hide the panel because it blocks the editor",
+    ],
+)
+def test_explanations_do_not_authorize_control_requests(text: str):
+    router = Router(awake=True, hybrid=True, automatic=True)
+    assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+
+
+def test_clear_without_a_menu_does_not_arm_sending():
+    router = Router(awake=True, hybrid=True, automatic=True)
+    assert router.route("Clear") == {
+        "action": "draft",
+        "text": "Clear",
+        "filterFile": "",
+        "filterSlug": "",
+    }
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Okay, now close the left sidebar.",
+        "Alright, switch to the other thread.",
+        "So go back to the previous thread.",
+        "Now open the diff panel.",
+        "Right, hide the sidebar for now.",
+        "Hey, could you close the sidebar because it is in the way?",
+        "Actually, just switch threads because this one is stuck.",
+        "And then please discard the draft because it is wrong.",
+        "Well, could you move to the next thread because this one is done?",
+    ],
+)
+def test_filler_prefixed_controls_are_held(text: str):
+    router = Router(awake=True, hybrid=True, automatic=True)
+    assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}

@@ -106,3 +106,58 @@ def test_diagnose():
     assert title["target"] == "dexter pr manager"
     assert literal["decision"] == "draft" and "automatic" not in literal
     assert unclear["decision"] == "feedback" and "automatic" not in unclear
+
+
+def test_install_registers_production_host(tmp_path: Path):
+    import json
+    from unittest.mock import patch
+
+    from dexter import __main__ as cli
+
+    with patch.object(Path, "home", return_value=tmp_path):
+        cli.install()
+    hosts = tmp_path / ".config/google-chrome/NativeMessagingHosts"
+    manifest = json.loads((hosts / "org.gilesknap.dexter.json").read_text())
+    assert manifest["name"] == "org.gilesknap.dexter"
+    assert manifest["path"] == str(Path(sys.executable).parent / "dexter")
+    assert json.loads(Path("chrome/manifest.json").read_text())["name"] == "Dexter"
+
+
+def test_native_menu_terms(tmp_path: Path):
+    from unittest.mock import patch
+
+    from dexter import __main__ as cli
+
+    with (
+        patch.object(cli, "CONFIG", tmp_path),
+        patch.object(cli, "Thread"),
+        patch.object(cli, "emit") as emit,
+        patch("dexter.speech.listen") as listen,
+    ):
+        for hybrid in (False, True):
+            if hybrid:
+                (tmp_path / "intent-port").write_text("8091")
+            listen.return_value = iter(
+                [
+                    "Hey Dexter",
+                    "At file",
+                    "router dot pie",
+                    "Clear",
+                    "Switch to thread Dexter",
+                    "One",
+                    "Dictate literally one",
+                    "Cancel cancel",
+                    "Please scroll down",
+                ]
+            )
+            cli.main(["chrome-extension://test/"])
+            opener, term, clear, find, pick, literal, cancel, scroll = [
+                call.args[0] for call in emit.call_args_list[-8:]
+            ]
+            assert opener["text"] == "@"
+            assert term["filterFile"] == "router.py"
+            assert clear["filterFile"] == clear["filterSlug"] == ""
+            assert find["request"] and find["filterSlug"] == "switch-to-thread-dexter"
+            assert pick["pickerNumber"] == "1" and "filterFile" not in pick
+            assert literal["text"] == "one" and "pickerNumber" not in literal
+            assert cancel["action"] == "cancel" and scroll["action"] == "down"

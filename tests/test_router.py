@@ -223,12 +223,15 @@ def test_composer_queries_are_standalone_and_never_arm_sending():
         ("At file router.py.", "@router.py"),
         ("At file src/test_router.py.", "@src/test_router.py"),
         ("At file src/test_router dot pie", "@src/test_router.py"),
-        ("dollar skill PR cycle", "$pr-cycle"),
-        ("slash skill PR cycle", "/pr-cycle"),
+        ("dollar skill PR super cycle", "$pr-super-cycle"),
+        ("slash skill PR super cycle", "/pr-super-cycle"),
         ("slash plan", "/plan"),
     ):
         assert router.route(phrase) == {"action": "composer", "text": query}
-    assert router.route("Skill PR cycle") == {"action": "skill", "text": "pr-cycle"}
+    assert router.route("Skill PR super cycle") == {
+        "action": "skill",
+        "text": "pr-super-cycle",
+    }
     for phrase in ("look at file router", "a skill for this", "say slash plan"):
         assert (router.route(phrase) or {})["action"] == "draft"
 
