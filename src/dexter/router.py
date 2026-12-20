@@ -66,11 +66,14 @@ class Router:
             self.awake = False
             self.automatic = False
             return {"action": "sleep"}
-        if key == normalize(self.wake):
+        # Parakeet occasionally drops the quiet first syllable of "Hey Dexter".
+        # Match the whole utterance only. Never shorten custom wake phrases.
+        wake = normalize(self.wake)
+        if key == wake or (wake == "hey dexter" and key == "dexter"):
             self.awake = True
             return {"action": "wake"}
         # Only allow navigation when waking, never Send or Discard.
-        prefix = normalize(self.wake) + " "
+        prefix = wake + " "
         if key.startswith(prefix):
             command = COMMANDS.get(key.removeprefix(prefix))
             if command in ACTIONS:

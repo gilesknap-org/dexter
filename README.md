@@ -28,8 +28,8 @@ mode enabled and click the circular reload arrow on the Dexter card. Return to
 your T3 tab and start Dexter again. Hover over the badge to check the running
 version. The toolbar icon alone only restarts the Python listener.
 
-Click the extension to start. ZZ waits for “Hey Dexter”, ON accepts speech,
-and ? indicates a problem (hover for details). You can also say “Hey Dexter, scroll up” in one breath. Pause after each command.
+Click the extension to start. ZZ waits for “Hey Dexter” or “Dexter” alone. ON accepts speech,
+and ? indicates a problem (hover for details). You can also say “Hey Dexter, scroll up” in one breath. Pause after each command. A custom wake phrase disables the single-word fallback.
 “Dexter, go to sleep” suspends routing. Click again to release the microphone.
 While asleep, speech is still transcribed locally to detect the wake phrase.
 The CPU runs both models. No model service or API key is needed.

@@ -127,3 +127,14 @@ def test_auto_send_does_not_rely_on_transcriber_punctuation():
         assert draft and draft["token"] and draft["text"] == prompt + ending
     for fragment in ("Tell me a joke about", prompt + ",", prompt + "…"):
         assert "token" not in (router.route(fragment) or {})
+
+
+def test_clipped_wake_requires_standalone_name():
+    router = Router()
+    for text in ("Tell me about Dexter", "Dexter send it", "Hit Enter", "Enter"):
+        assert router.route(text) is None
+    assert router.route("Dexter!") == {"action": "wake"}
+    assert router.route("Dexter, go to sleep.") == {"action": "sleep"}
+    custom = Router(wake="Hey Juno")
+    assert custom.route("Dexter") is None
+    assert custom.route("Juno") is None
