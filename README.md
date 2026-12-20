@@ -291,7 +291,11 @@ want remote classification to stay off after removing the ports.
 - Python filters common coding prompts, reports and quotations and looks
   for a direct request or status question of up to 320 characters. Other
   speech stays dictation. “Add a button to show thread details” and
-  “Go back to thread safety” are prompts. Unusual wording can be missed.
+  “Go back to thread safety” are prompts. Questions about causes or how
+  a command works and requests for a future condition stay dictation.
+  For an immediate action, try “Restore the sidebar” or “Switch back”.
+  A named destination without a chat reference can be mistaken for a
+  non-navigation request. Say “Switch to thread named …” for those titles.
 - Only local T3 supplies browser context. The fixed IPv4 loopback endpoint
   receives the candidate text, app, current title, up to 40 visible names
   including projects (100 characters each), up to three recent visible
@@ -305,7 +309,10 @@ want remote classification to stay off after removing the ports.
   The classifier can dismiss voice help only when it is open. It cannot
   send, discard, approve, change settings or issue shortcuts.
 - With automatic sending enabled, Python can still arm clear, complete
-  dictation such as “Add a button to show thread details”. Model-routed
+  dictation such as “Add a button to show thread details” or “Go back to
+  the previous implementation of the cache”. These are wording heuristics.
+  A coding prompt mentioning UI controls may need a manual send, and an
+  unfamiliar control can still be mistaken for ordinary dictation. Model-routed
   drafts and uncertain control phrases stay manual, including after more
   dictation is appended. Look for the MAN badge. Review the whole draft
   and say “Send it” or “Discard draft”. Speak to interrupt or say “Wait”.
@@ -337,7 +344,8 @@ With the server above running, use a clean checkout and run
 ```sh
 uv run --locked python evaluation/run.py 8091 evaluation/trial.txt \
   evaluation/held-out.txt evaluation/final.txt evaluation/regression.txt \
-  evaluation/fresh.txt
+  evaluation/fresh.txt evaluation/blind.txt evaluation/paraphrases.txt \
+  evaluation/validation.txt
 ```
 
 Stop the server afterwards. The runner uses synthetic text, a fixed sidebar
@@ -347,8 +355,8 @@ A correct single suggestion counts as a title match, multiple options count
 as clarification. Timings exclude speech recognition, Chrome and confirmation.
 The runner enables automatic sending and counts tokens issued for controls
 and dictation separately. It never sends anything. Help is open for dismissal
-cases. The first four sets informed development. The fresh set was reserved
-for this revision. Use new examples for future blind tests.
+cases. The first seven sets informed development. The validation set was
+reserved for this revision. Use new examples for future blind tests.
 
 ## Target session
 

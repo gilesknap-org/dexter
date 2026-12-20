@@ -239,3 +239,53 @@ def test_observe_manual_navigation_before_inference():
     state = json.loads(model.call_args.args[1]["messages"][1]["content"].split("\n")[0])
     assert state["recent"] == [ROWS[1].name, ROWS[0].name]
     assert answer == {"action": "selectThread", "id": "b"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Is there a reason the threads have all stopped?",
+        "Can you tell me how the back command works?",
+        "I want to see the sidebar when I start Chrome next time",
+        "Show the details panel after restarting",
+        "Restore my sidebar if I switch projects",
+        "What caused that chat to close?",
+        "Is there an explanation for the hidden panels?",
+        "Go back to the previous design",
+        "Move the blocking operation to a separate thread",
+    ],
+)
+def test_discussion_is_manual_even_with_action_words(text: str):
+    router = Router(awake=True, hybrid=True, automatic=True)
+    assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Go back to the previous implementation of the cache",
+        "Please return to the original parser",
+        "Could you revert to the earlier schema?",
+    ],
+)
+def test_software_rollback_is_coding_dictation(text: str):
+    router = Router(awake=True, hybrid=True, automatic=True)
+    draft = router.route(text)
+    assert draft and draft["action"] == "draft" and draft["text"] == text
+    assert draft.get("token")
+    assert "back" not in eligible(text, False)
+
+
+def test_history_vs_named_target_and_restore():
+    router = Router(awake=True, hybrid=True, automatic=True)
+    for text in ("Go back to where I was", "Take me back to the last chat"):
+        assert "back" in eligible(text, False)
+        assert (router.route(text) or {}).get("intent") == "route"
+    assert "token" not in (
+        router.route("Go back to the previous parser conversation") or {}
+    )
+    restore = "Could you restore the sidebar for me?"
+    assert (router.route(restore) or {}).get("intent") == "route"
+    assert eligible(restore, False) == ["draft", "showSidebar"]
+    assert eligible("Bring the details back", False) == ["draft", "showDetails"]
+    assert "working" in eligible("Show which agents are busy in the sidebar", False)

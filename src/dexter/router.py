@@ -239,29 +239,50 @@ class Router:
             if action in ACTIONS:
                 return {"action": action}
         draft = {"action": "draft", "text": text.strip()}
-        if self.hybrid and len(text) <= 320 and control_candidate(key, text):
+        coding = self.hybrid and coding_request(key)
+        if (
+            self.hybrid
+            and not coding
+            and len(text) <= 320
+            and control_candidate(key, text)
+        ):
             draft.update(action="inspect", intent="route")
-        elif self.hybrid and self.automatic and uncertain_control(key):
+        elif self.hybrid and self.automatic and not coding and uncertain_control(key):
             draft["manual"] = "yes"
         elif self.automatic and complete(text):
             draft["token"] = secrets.token_hex(12)
         return draft
 
 
+def coding_request(key: str) -> bool:
+    """Only clear task verbs and explicit software rollback targets bypass review."""
+    task = re.sub(r"^(?:please )?(?:(?:can|could|would) you )?(?:please )?", "", key)
+    if re.match(
+        r"^(?:implement|fix|debug|review|explain|write|design|add|build|refactor|"
+        r"update|document|test|rename|change|compare)\b",
+        task,
+    ):
+        return True
+    if re.search(r"\b(?:chat|thread|conversation|t3|sidebar|panel)\b", task):
+        return False
+    return bool(
+        re.match(
+            r"^(?:go back|return|revert) to (?:the )?(?:previous|original|old|earlier) "
+            r"(?:implementation|algorithm|schema|api|parser|config(?:uration)?|"
+            r"data structure|function|commit)\b",
+            task,
+        )
+    )
+
+
 def uncertain_control(key: str) -> bool:
     """Catch control vocabulary even when the request grammar missed it."""
-    if re.match(
-        r"^(?:please )?(?:(?:can|could|would) you )?"
-        r"(?:implement|fix|debug|review|explain|write|design|add|build|refactor|"
-        r"update|document|test|rename|change|compare)\b",
-        key,
-    ):
-        return False
     return bool(
         re.search(
             r"\b(?:t3|side ?bar|panels?|panes?|details?|threads?|chats?|agents?|"
             r"conversations?|help|phrases?|commands?|back|forward|switch|jump|"
-            r"navigate|busy|running|approvals?|input|reply|attention|jobs?)\b",
+            r"navigate|return|restore|busy|running|approvals?|input|reply|"
+            r"attention|jobs?)\b",
             key,
         )
     )
@@ -270,12 +291,18 @@ def uncertain_control(key: str) -> bool:
 def control_candidate(key: str, text: str) -> bool:
     """Only ask about direct requests or status questions, never reports."""
     if re.search(r'["“”‘`]', text) or re.search(
-        r"\b(?:thread safety|(?:worker|main|ui|render|background) thread|callback|"
+        r"\b(?:thread safety|thread pool|callback|source code|implementation|"
+        r"(?:worker|main|ui|render|background|separate|blocking) thread|"
+        r"why|reasons?|explanations?|causes?|caused|because|how (?!many\b)|"
+        r"if|unless|when|whenever|once|after|until|next time|later|tomorrow|"
+        r"on (?:startup|launch|login)|in future|in the future|"
         r"implement|fix|debug|review|explain|write|design|add|build|"
-        r"make|tests?|regressions?|how to|what (?:would |will )?happens?|"
+        r"make|tests?|regressions?|what (?:would |will )?happens?|"
         r"what if|is it possible|would it|could it)\b",
         key,
     ):
+        return False
+    if navigation.non_chat_destination(key):
         return False
     phrase = re.sub(
         r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
@@ -285,9 +312,9 @@ def control_candidate(key: str, text: str) -> bool:
     )
     return bool(
         re.match(
-            r"^(?:switch|jump|hop|move|take|return|bring|go|navigate|back|forward|"
+            r"^(?:switch|jump|hop|head|move|take|return|bring|go|navigate|back|forward|"
             r"open|close|show|hide|toggle|collapse|expand|dismiss|put|get|pull|tuck|"
-            r"reveal|display|list|see|remind|tell|give|"
+            r"restore|reveal|display|list|see|remind|tell|give|"
             r"what|which|any|is|are|do any|do i owe|who|where|how many)\b",
             phrase,
         )

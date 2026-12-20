@@ -59,6 +59,17 @@ COMMANDS = {
 }
 
 
+def non_chat_destination(key: str) -> bool:
+    """History is relative to chats. A named object is not a history step."""
+    match = re.search(r"\b(?:back|forward|return(?: me)?) to (.+)$", key)
+    return bool(
+        match
+        and not re.search(
+            r"\b(?:chat|conversation|thread|where i|the one|my last one)\b", match[1]
+        )
+    )
+
+
 def request(key: str) -> Message | None:
     if len(key) > 180:
         return None

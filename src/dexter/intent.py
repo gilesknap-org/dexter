@@ -13,6 +13,7 @@ from .navigation import (
     Navigator,
     Row,
     completion,
+    non_chat_destination,
     notice,
     routing_context,
     words,
@@ -45,6 +46,8 @@ def eligible(text: str, help_open: bool) -> list[str]:
     }.items():
         if not re.search(r"\b(?:" + pattern + r")\b", key):
             labels.remove(label)
+    if non_chat_destination(key):
+        labels = [label for label in labels if label not in ("back", "forward")]
     if re.search(r"\b(?:thread|conversation|chat)(?: for me| please)?$", key):
         labels.remove("help")
     if not help_open or "help" not in labels:
@@ -60,10 +63,26 @@ def eligible(text: str, help_open: bool) -> list[str]:
             label.startswith("toggle") and "toggle" not in key.split()
         ) or not re.search(r"\b(?:" + topic + r")\b", key):
             labels.remove(label)
-    if re.search(r"\b(show|see|display|bring (?:up|back)|expand|reveal|open)\b", key):
+    if re.search(
+        r"\b(show|see|restore|display|bring (?:\w+ ){0,6}(?:up|back)|"
+        r"expand|reveal|open)\b",
+        key,
+    ):
         labels = [label for label in labels if not label.startswith(("hide", "toggle"))]
     if re.search(r"\b(hide|close|collapse|out of|away|tuck|rid of)\b", key):
         labels = [label for label in labels if not label.startswith(("show", "toggle"))]
+    # A direct panel operation cannot be a thread nomination. Keep draft
+    # available for feature requests and discussion that survived the filter.
+    panels = [label for label in labels if label in PANELS]
+    if (
+        len(panels) == 1
+        and re.search(r"\b(?:side ?bar|details|list of threads|thread list)\b", key)
+        and not re.search(
+            r"\b(?:named|called|about|help|which|what|busy|running|waiting|input)\b",
+            key,
+        )
+    ):
+        return ["draft", *panels]
     return labels
 
 
@@ -143,7 +162,9 @@ class T3Resolver:
         current = navigator.observe(rows)
         titles = {f"row{i}": r.name[:100] for i, r in enumerate(visible)}
         text = command["text"]
-        labels = [*eligible(text, context["help"]), *titles]
+        labels = eligible(text, context["help"])
+        if "clarify" in labels:
+            labels.extend(titles)
         history = navigator.history[: navigator.cursor + 1][-3:]
         state.update(
             current=current.name[:100] if current else None,
