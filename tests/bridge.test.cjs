@@ -7,6 +7,9 @@ function browser(label = "Send message") {
   let sent = 0;
   const editor = {
     value: "",
+    addEventListener(name, fn) {
+      this[name] = fn;
+    },
     checkVisibility: () => true,
     focus() {},
     matches: () => true,
@@ -17,16 +20,25 @@ function browser(label = "Send message") {
     querySelectorAll: () => [
       {
         checkVisibility: () => true,
-        getAttribute: (name) => (name === "aria-label" ? label : null),
+        getAttribute: (name) =>
+          name === "aria-label"
+            ? typeof label === "function"
+              ? label()
+              : label
+            : null,
         click: () => sent++,
       },
     ],
   };
   let click;
   const context = vm.createContext({
+    crypto: require("node:crypto"),
     chrome: {
       runtime: { getManifest: () => ({ version: "0.1.1" }) },
-      tabs: { onActivated: { addListener() {} } },
+      tabs: {
+        onUpdated: { addListener() {} },
+        onActivated: { addListener() {} },
+      },
       windows: { onFocusChanged: { addListener() {} } },
       action: {
         onClicked: {
@@ -164,7 +176,7 @@ test("unpunctuated draft waits for silence and submits once", async () => {
 test("busy thread refuses send and keeps the draft", () => {
   const b = browser("Queue message");
   b.run({ action: "draft", text: "Review my code" });
-  assert.match(b.run({ action: "send" }).failure, /Thread busy/);
+  assert.ok(b.run({ action: "send" }).busy);
   assert.equal(b.sent(), 0);
   assert.equal(b.editor.value, "Review my code");
 });
@@ -237,4 +249,90 @@ test("startup waits for the microphone and ignores stale connections", async () 
   assert.equal(badge, "ZZ");
   await connections[1].message({ action: "wake" });
   assert.equal(badge, "ON");
+});
+
+function busyBrowser() {
+  let label = "Queue message",
+    badge;
+  const b = browser(() => label);
+  const c = b.context;
+  const { chrome } = c;
+  const timers = new Set();
+  c.setTimeout = (fn) => {
+    timers.add(fn);
+    return fn;
+  };
+  c.clearTimeout = (fn) => timers.delete(fn);
+  chrome.action.setBadgeText = ({ text }) => {
+    badge = text;
+  };
+  chrome.action.setTitle = () => {};
+  chrome.windows.getLastFocused = async () => ({ focused: true, id: 1 });
+  chrome.tabs.query = async () => [
+    { id: 1, active: true, url: "http://127.0.0.1:3773/" },
+  ];
+  chrome.scripting = {
+    executeScript: async ({ target, args }) => {
+      if (args[0].retryId) assert.equal(target.documentIds[0], "original");
+      return [{ documentId: "original", result: b.run(args[0]) }];
+    },
+  };
+  return {
+    ...b,
+    route: c.route,
+    badge: () => badge,
+    setLabel: (value) => {
+      label = value;
+    },
+    tick: async () => {
+      for (const fn of [...timers]) {
+        timers.delete(fn);
+        await fn();
+      }
+    },
+  };
+}
+
+test("manual and automatic sends wait for normal submit exactly once", async () => {
+  for (const action of ["send", "autoSend"]) {
+    const b = busyBrowser();
+    const token = action === "autoSend" ? "revision" : undefined;
+    await b.route({ action: "draft", text: "Please check this", token });
+    await b.route({ action, token });
+    assert.equal(b.badge(), "BUSY");
+    b.setLabel("Steer message");
+    await b.tick();
+    assert.equal(b.sent(), 0);
+    b.setLabel("Submit message");
+    await b.tick();
+    await b.tick();
+    assert.equal(b.sent(), 1);
+    assert.equal(b.badge(), "SENT");
+  }
+});
+test("deferred submission is cancelled when draft, focus or instructions change", async () => {
+  for (const cancel of [
+    (b) => b.route({ action: "hold" }),
+    (b) => b.route({ action: "sleep" }),
+    (b) => b.context.interrupt(),
+    (b) => {
+      b.editor.value = "edited";
+    },
+    (b) => b.editor.input(),
+    (b) => {
+      b.context.location.href = "/thread/2";
+    },
+    (b) => {
+      b.context.document.hasFocus = () => false;
+    },
+    (b) => b.route({ action: "draft", text: "more" }),
+  ]) {
+    const b = busyBrowser();
+    await b.route({ action: "draft", text: "Review" });
+    await b.route({ action: "send" });
+    await cancel(b);
+    b.setLabel("Submit message");
+    await b.tick();
+    assert.equal(b.sent(), 0);
+  }
 });
