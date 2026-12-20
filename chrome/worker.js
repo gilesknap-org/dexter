@@ -322,11 +322,17 @@ chrome.action.onClicked.addListener(() => {
     port = null;
     return status("", "Start Dexter");
   }
-  port = chrome.runtime.connectNative("org.gilesknap.dexter");
-  port.onMessage.addListener((msg) => route(msg).catch(reportFailure));
-  port.onDisconnect.addListener(() => {
-    interrupt();
+  status("...", "Starting the microphone and speech model. Wait for ZZ.");
+  const connection = chrome.runtime.connectNative("org.gilesknap.dexter");
+  port = connection;
+  connection.onMessage.addListener((msg) => {
+    if (port === connection) return route(msg).catch(reportFailure);
+  });
+  connection.onDisconnect.addListener(() => {
+    const reason = chrome.runtime.lastError?.message;
+    if (port !== connection) return;
     port = null;
-    status("OFF", chrome.runtime.lastError?.message || "Stopped");
+    interrupt();
+    status("OFF", reason || "Stopped");
   });
 });

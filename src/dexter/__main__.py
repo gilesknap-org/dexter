@@ -125,7 +125,6 @@ def main(args: Sequence[str] | None = None) -> None:
         router.automatic = preference.exists()
         Thread(target=keyboard, daemon=True).start()
         status("starting")
-        emit({"action": "sleep"})
     gate = None
     if options.mode == "simulate":
         lines = sys.stdin
@@ -133,7 +132,12 @@ def main(args: Sequence[str] | None = None) -> None:
         from .speech import SilenceGate, listen
 
         gate = SilenceGate()
-        lines = listen(gate, emit if native else None, lambda: not router.awake)
+        lines = listen(
+            gate,
+            emit if native else None,
+            lambda: not router.awake,
+            router.is_wake_phrase,
+        )
     try:
         for line in lines:
             action = router.route(line)

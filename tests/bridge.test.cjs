@@ -22,12 +22,19 @@ function browser(label = "Send message") {
       },
     ],
   };
+  let click;
   const context = vm.createContext({
     chrome: {
       runtime: { getManifest: () => ({ version: "0.1.1" }) },
       tabs: { onActivated: { addListener() {} } },
       windows: { onFocusChanged: { addListener() {} } },
-      action: { onClicked: { addListener() {} } },
+      action: {
+        onClicked: {
+          addListener(fn) {
+            click = fn;
+          },
+        },
+      },
     },
     location: { origin: "http://127.0.0.1:3773", href: "/thread/1" },
     document: {
@@ -40,7 +47,7 @@ function browser(label = "Send message") {
     },
   });
   vm.runInContext(fs.readFileSync("chrome/worker.js", "utf8"), context);
-  return { context, editor, sent: () => sent, run: context.execute };
+  return { context, editor, click, sent: () => sent, run: context.execute };
 }
 
 test("draft pauses append and Send cannot be replayed", () => {
@@ -191,4 +198,43 @@ test("help scrolls independently and protects a draft until closed", () => {
   assert.equal(dialog.open, false);
   b.run({ action: "send" });
   assert.equal(b.sent(), 1);
+});
+
+test("startup waits for the microphone and ignores stale connections", async () => {
+  const { context, click } = browser();
+  const { chrome } = context;
+  let badge;
+  const connections = [];
+  chrome.action.setBadgeText = ({ text }) => {
+    badge = text;
+  };
+  chrome.action.setTitle = () => {};
+  chrome.runtime.connectNative = () => {
+    const connection = {
+      disconnect() {},
+      onMessage: {
+        addListener(fn) {
+          connection.message = fn;
+        },
+      },
+      onDisconnect: {
+        addListener(fn) {
+          connection.disconnected = fn;
+        },
+      },
+    };
+    connections.push(connection);
+    return connection;
+  };
+  click();
+  assert.equal(badge, "...");
+  click();
+  click();
+  connections[0].disconnected();
+  await connections[0].message({ action: "wake" });
+  assert.equal(badge, "...");
+  await connections[1].message({ action: "sleep" });
+  assert.equal(badge, "ZZ");
+  await connections[1].message({ action: "wake" });
+  assert.equal(badge, "ON");
 });

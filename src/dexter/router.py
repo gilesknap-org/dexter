@@ -123,19 +123,34 @@ class Router:
         groups["Chrome and Vimium"].append(["click Delta Foxtrot (DF)"])
         return {"action": "help", "text": json.dumps(groups)}
 
+    def is_wake_phrase(self, text: str) -> bool:
+        """Accept repeated calls as one wake event, never a partial match."""
+        wake = normalize(self.wake)
+        names = [wake, "dexter"] if wake == "hey dexter" else [wake]
+        key = normalize(text)
+        if key == normalize(self.sleep):
+            return False
+        while key:
+            for name in names:
+                if key == name:
+                    return True
+                if key.startswith(name + " "):
+                    key = key[len(name) + 1 :]
+                    break
+            else:
+                return False
+        return False
+
     def route(self, text: str) -> dict[str, str] | None:
         key = normalize(text)
         if key == normalize(self.sleep):
             self.awake = False
             return {"action": "sleep"}
-        # Parakeet occasionally drops the quiet first syllable of "Hey Dexter".
-        # Match the whole utterance only. Never shorten custom wake phrases.
-        wake = normalize(self.wake)
-        if key == wake or (wake == "hey dexter" and key == "dexter"):
+        if self.is_wake_phrase(key):
             self.awake = True
             return {"action": "wake"}
         # Only allow navigation when waking, never Send or Discard.
-        prefix = wake + " "
+        prefix = normalize(self.wake) + " "
         if key.startswith(prefix):
             command = COMMANDS.get(key.removeprefix(prefix))
             if command == "help":
