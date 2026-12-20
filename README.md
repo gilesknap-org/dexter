@@ -237,7 +237,11 @@ Try “could you please switch to the previous tab?” or “next thread please�
 Dexter strips conversational wording for navigation only. For short navigation
 commands it also checks spelling locally with RapidFuzz. It requires at least
 88/100 similarity and a six-point lead over the next action. Close calls
-ask you to repeat the command. Keyboard shortcuts, sending, discarding,
+ask you to repeat the command. “Go to previous tag” stays in the draft
+without arming auto-send because “tag” could be a misheard “tab”.
+Short unsupported destinations such as “open the settings tab” receive
+guidance. “Go to thread two” looks for a title, while “choose thread two”
+selects a numbered suggestion. Keyboard shortcuts, sending, discarding,
 selecting a result and creating a thread never use spelling correction.
 
 For a title that sounds like code, use “switch to the thread called main”.

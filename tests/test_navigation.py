@@ -355,3 +355,28 @@ def test_switch_thread_to_transcribed_as_two():
     ):
         assert command(phrase) == command("Switch to thread Dexter PR Manager")
     assert command("Switch thread two")["action"] == "feedback"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Another thread is holding the lock, can you check why?",
+        "Move the tabs into a separate component.",
+        "Different tabs show stale data after reload.",
+        "Previous threads should be archived automatically.",
+        "Latest tab in the list is not highlighted.",
+        "Choose the threads with failing tests and summarise them.",
+        "Switch tabs to spaces in the Makefile.",
+        "Switch the threads so the UI is not blocked.",
+        "Move to a background thread.",
+        "Go to a separate thread.",
+    ],
+)
+def test_navigation_prefix_does_not_consume_prose(phrase: str):
+    assert command(phrase) == {"action": "draft", "text": phrase}
+
+
+def test_possible_tag_or_tab_is_held_verbatim():
+    router = Router(awake=True, automatic=True)
+    phrase = "Go to previous tag."
+    assert router.route(phrase) == {"action": "draft", "text": phrase}

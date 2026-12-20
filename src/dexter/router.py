@@ -306,6 +306,8 @@ class Router:
         if normalize(self.wake) == "hey dexter":
             nav_key = nav_key.removeprefix("dexter ")
         if not option and (local := navigation.request(nav_key, trace)):
+            if local["action"] == "draft":
+                local["text"] = text.strip()
             return local
         if (
             self.classify

@@ -163,9 +163,14 @@ def request(key: str, trace: Trace | None = None) -> Message | None:
             return {"action": "inspect", "intent": "find", "target": suffix[2]}
 
     if move and re.fullmatch(
-        r"(?:main|worker|render|ui|background|current) thread", subject
+        r"(?:a |an )?(?:main|worker|render|ui|background|current|separate) thread",
+        subject,
     ):
         return None
+    # “Tag” is valid coding vocabulary and a possible mishearing of “tab”.
+    # Keep the words for manual submission without switching tabs.
+    if move and re.fullmatch(r"(?:next|previous|prior) tag", subject):
+        return {"action": "draft", "text": key}
     if fuzzy := approximate(subject, bool(move), trace):
         return fuzzy
     # A damaged thread marker is enough to hold the utterance, never
@@ -173,18 +178,22 @@ def request(key: str, trace: Trace | None = None) -> Message | None:
     marker = subject.removeprefix("t3 ").partition(" ")[0]
     if (
         (move and (ratio(marker, "thread") >= 88 or marker in {"tab", "tabs"}))
-        or re.match(r"^choose (?:the )?(?:t3 )?(?:threads?|tabs?)\b", phrase)
-        or re.match(
-            rf"^(?:{MOVE} (?:the )?)?(?:next|previous|prior|another|different|latest)"
-            r" (?:threads?|tabs?)\b",
+        or re.fullmatch(
+            r"(?:choose|switch|jump|move) (?:the )?(?:t3 )?(?:threads?|tabs?)"
+            r"(?: (?:number )?(?:[0-9]+|one|two|three|four|five|six"
+            r"|seven|eight|nine|ten))?",
             phrase,
+        )
+        or re.fullmatch(
+            r"(?:next|previous|prior|another|different|latest) (?:threads?|tabs?)"
+            r"(?: or (?:next|previous|prior) (?:thread|tab))?",
+            subject,
         )
         or (
             move
-            and re.fullmatch(r".+ (?:t3 )?(?:thread|tab)", subject)
+            and re.fullmatch(r"(?:\w+ ){1,3}(?:thread|tab)", subject)
             and move[1] not in {"show me", "bring up"}
         )
-        or re.match(r"^(?:switch|jump|move) (?:the )?(?:threads?|tabs?)\b", phrase)
         or (
             move
             and re.fullmatch(
