@@ -99,6 +99,45 @@ COMMANDS = {
 }
 
 
+def composer_query(key: str) -> dict[str, str] | None:
+    if key.startswith("at file "):
+        name = key.removeprefix("at file ")
+        name = re.sub(r"\bdot pie\b", "dot py", name)
+        for word, symbol in (
+            ("forward slash", "/"),
+            ("slash", "/"),
+            ("underscore", "_"),
+            ("dot", "."),
+            ("dash", "-"),
+        ):
+            name = re.sub(rf" *\b{word}\b *", symbol, name)
+        return {"action": "composer", "text": "@" + name.replace(" ", "-")}
+    match = re.fullmatch(r"(skill|dollar skill|slash skill|slash) (.+)", key)
+    if not match:
+        return None
+    command, name = match.groups()
+    slug = name.replace(" ", "-")
+    if command == "skill":
+        return {"action": "skill", "text": slug}
+    return {
+        "action": "composer",
+        "text": ("$" if command == "dollar skill" else "/") + slug,
+    }
+
+
+def menu_option(key: str) -> str:
+    if key in {"next", "previous", "next option", "previous option"}:
+        return key.split()[0]
+    if key.startswith("choose "):
+        number = key.removeprefix("choose ")
+        names = "one two three four five six seven eight nine ten".split()
+        if number in names:
+            return str(names.index(number) + 1)
+        if re.fullmatch(r"[1-9][0-9]?", number):
+            return number
+    return ""
+
+
 @dataclass
 class Router:
     wake: str = "Hey Dexter"
@@ -125,6 +164,11 @@ class Router:
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
         groups["Chrome and Vimium"].append(["click Delta Foxtrot (DF)"])
+        groups["Composer suggestions"] = [
+            ["At file router dot pie", "Skill PR cycle", "Slash plan"],
+            ["Dollar skill PR cycle", "Slash skill PR cycle"],
+            ["Next option", "Previous option", "Choose two", "Hit Tab", "Cancel"],
+        ]
         groups["Keyboard"] = [
             ["Control C", "Control X", "Control V", "Control Z"],
             ["Alt X", "Shift Tab", "Control Shift P"],
@@ -192,6 +236,8 @@ class Router:
             if command in {"autoOn", "autoOff"}:
                 self.automatic = command == "autoOn"
             return {"action": command}
+        if query := composer_query(key):
+            return query
         if chord := parse_chord(key):
             return self.shortcuts.request(chord)
         if key.startswith("click "):
@@ -207,6 +253,9 @@ class Router:
             if action in ACTIONS:
                 return {"action": action}
         draft = {"action": "draft", "text": text.strip()}
+        # Only the focused browser knows whether suggestions are open.
+        if option := menu_option(key):
+            draft["option"] = option
         if self.automatic and complete(text):
             draft["token"] = secrets.token_hex(12)
         return draft

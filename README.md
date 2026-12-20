@@ -54,6 +54,32 @@ The CPU runs both models. No model service or API key is needed.
   Send requires a matching
   unchanged draft in the same page. There is no automatic approval action.
 
+### T3 composer suggestions
+
+Say each command separately while Dexter is awake. Dexter appends the query
+and lets T3 search the workspace and rank matches.
+
+| Say | Query |
+| --- | --- |
+| “At file router” | `@router` |
+| “At file src forward slash test underscore router dot pie” | `@src/test_router.py` |
+| “Skill PR cycle” | `$pr-cycle` for Codex or `/pr-cycle` for Claude |
+| “Dollar skill PR cycle” or “slash skill PR cycle” | `$pr-cycle` or `/pr-cycle` regardless of model |
+| “Slash plan” | `/plan` |
+
+“Dot py” also works. Dexter infers the provider from the composer model label.
+Use an explicit prefix if Dexter cannot identify the model.
+
+With suggestions open and the composer focused, say “next” or “previous”
+(with or without “option”), then “hit Tab” to accept the highlighted match.
+“Choose two” selects the second result directly. “Cancel” closes the menu
+and leaves the query in place. Outside the menu, “next”, “previous” and
+“choose two” are ordinary dictation. “Next thread” still switches threads.
+
+Opening, navigating and selecting suggestions never starts a send countdown.
+Say “send it” to submit the resulting draft, or continue dictating after the
+menu closes to resume the usual automatic sending rules.
+
 ### Toolbar badges
 
 Hover over the Dexter icon for the full status.
