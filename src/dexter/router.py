@@ -80,7 +80,7 @@ class Router:
                 return {"action": command}
         if not self.awake or not key:
             return None
-        if key in {"enable automatic sending", "disable automatic sending"}:
+        if re.fullmatch(r"(enable|disable) (automatic sending|auto ?send)", key):
             self.automatic = key.startswith("enable")
             return {"action": "autoOn" if self.automatic else "autoOff"}
         if key in {"hold on", "wait", "cancel send"}:

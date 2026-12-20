@@ -48,12 +48,12 @@ The CPU runs both models. No model service or API key is needed.
 
 ### Conversational sending (experimental)
 
-After waking Dexter, say “Enable automatic sending”. A dictated segment of at
+After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at
 least four words can trigger a WAIT badge even without final punctuation.
 Dexter checks for common unfinished endings, then waits for four seconds of
 quiet audio after transcription. Speech detection cancels the pending send.
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
-to submit explicitly. “Disable automatic sending” returns to manual.
+to submit explicitly. “Disable auto send” or “Disable automatic sending” returns to manual.
 The Chrome listener remembers your choice across sleep and restarts in
 ~/.config/dexter/automatic-sending. AUTO indicates automatic sending is on.
 SENT means Dexter clicked the send button. Check T3 for delivery.

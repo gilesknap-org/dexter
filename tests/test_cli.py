@@ -24,6 +24,10 @@ def test_native_preference_survives_restart(tmp_path: "Path"):
         for choice, expected in [
             ("Enable automatic sending", "on"),
             ("Disable automatic sending", "off"),
+            ("Enable auto send.", "on"),
+            ("Disable auto-send", "off"),
+            ("Enable autosend", "on"),
+            ("Disable autosend", "off"),
         ]:
             listen.return_value = iter(["Hey Dexter", choice])
             cli.main(["chrome-extension://test/"])
