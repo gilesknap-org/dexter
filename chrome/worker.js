@@ -617,7 +617,7 @@ async function dispatch(message, scheduled, job) {
   }
   if (action === "draft" && message.token) {
     pending = { tab: tabs[index].id, token: message.token };
-    status("4s", "Sending after four seconds of silence. Speak to interrupt.");
+    status("2s", "Sending after two seconds of silence. Speak to interrupt.");
   }
 }
 

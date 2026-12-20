@@ -110,17 +110,27 @@ def test_silence_requires_new_audio_and_speech_cancels():
     from dexter.speech import SilenceGate
 
     gate = SilenceGate()
-    with patch("dexter.speech.time.monotonic", return_value=0):
+    with patch("dexter.speech.time.monotonic", return_value=0) as clock:
         gate.arm("one")
-        for _ in range(126):
+        clock.return_value = 2
+        # 62 blocks of 512 samples fall just short of 32,000 quiet samples.
+        for _ in range(62):
             assert gate.update(False) is None
-        assert gate.update(True) == {"action": "speech"}
-        gate.arm("two")
-    with patch("dexter.speech.time.monotonic", return_value=5):
-        for _ in range(124):
-            assert gate.update(False) is None
-        assert gate.update(False) == {"action": "autoSend", "token": "two"}
+        assert gate.update(False) == {"action": "autoSend", "token": "one"}
         assert gate.update(False) is None
+
+        gate.arm("two")
+        clock.return_value = 3.999
+        for _ in range(63):
+            assert gate.update(False) is None
+        clock.return_value = 4
+        assert gate.update(False) == {"action": "autoSend", "token": "two"}
+
+        gate.arm("three")
+        assert gate.update(True) == {"action": "speech"}
+        clock.return_value = 6
+        for _ in range(63):
+            assert gate.update(False) is None
 
 
 def test_auto_send_does_not_rely_on_transcriber_punctuation():

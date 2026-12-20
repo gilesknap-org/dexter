@@ -61,7 +61,7 @@ Hover over the Dexter icon for the full status.
 | `ZZ` | Waiting for the wake phrase |
 | `ON` | Listening with manual sending |
 | `AUT` | Listening with automatic sending |
-| `4s` | Waiting for four seconds of silence before sending |
+| `2s` | Waiting for two seconds of silence before sending |
 | `CFM` | Say Confirm or Cancel within ten seconds |
 | `BLK` | Shortcut blocked for safety |
 | `BSY` | Waiting for T3 to finish |
@@ -121,9 +121,9 @@ commands leave the draft alone. Chrome internal pages cannot display the panel.
 ### Conversational sending (experimental)
 
 After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at
-least four words can trigger a `4s` badge even without final punctuation.
+least four words can trigger a `2s` badge even without final punctuation.
 The short reply “Yes, do that” also qualifies.
-Dexter checks for common unfinished endings, then waits for four seconds of
+Dexter checks for common unfinished endings, then waits for two seconds of
 quiet audio after transcription. Speech detection cancels the pending send.
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
 to submit explicitly. “Disable auto send” or “Disable automatic sending” returns to manual.
