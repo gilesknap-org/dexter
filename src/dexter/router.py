@@ -136,10 +136,14 @@ def complete(text: str) -> bool:
         "please",
         "can",
         "could",
+        "about",
+        "from",
+        "into",
+        "until",
+        "including",
     }
     return (
         len(words) >= 4
         and words[-1] not in unfinished
-        and text.rstrip().endswith((".", "?", "!"))
-        and not text.rstrip().endswith("...")
+        and not text.rstrip().endswith(("...", "…", ",", ":", ";", "-", "—"))
     )

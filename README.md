@@ -49,7 +49,7 @@ The CPU runs both models. No model service or API key is needed.
 ### Conversational sending (experimental)
 
 After waking Dexter, say “Enable automatic sending”. A dictated segment of at
-least four words ending in sentence punctuation can trigger a WAIT badge.
+least four words can trigger a WAIT badge even without final punctuation.
 Dexter checks for common unfinished endings, then waits for four seconds of
 quiet audio after transcription. Speech detection cancels the pending send.
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
@@ -59,7 +59,7 @@ with a normal Send or Submit message action can be sent. Busy threads with
 Queue or Steer controls require manual interaction.
 
 This is a local punctuation and silence heuristic. A long pause may submit
-an unfinished thought, and missing punctuation may leave a draft unsent.
+an unfinished thought. Short fragments and trailing connectors can leave a draft unsent.
 Use manual sending when premature submission would matter.
 
 For custom phrases put `{"wake":"Hey Juno","sleep":"Goodbye Juno"}` in

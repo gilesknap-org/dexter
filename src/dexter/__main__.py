@@ -78,6 +78,10 @@ def status(event: str) -> None:
 
 
 def emit(message: dict[str, str]) -> None:
+    event = message["action"]
+    if event == "draft" and message.get("token"):
+        event = "waiting-for-silence"
+    status(event)
     data = json.dumps(message).encode()
     sys.stdout.buffer.write(struct.pack("=I", len(data)) + data)
     sys.stdout.buffer.flush()
@@ -121,8 +125,8 @@ def main(args: Sequence[str] | None = None) -> None:
     try:
         for line in lines:
             action = router.route(line)
-            if native:
-                status(action["action"] if action else "sleeping")
+            if native and not action:
+                status("sleeping")
             if action and native:
                 if gate:
                     gate.arm(action.get("token", ""))

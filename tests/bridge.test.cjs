@@ -124,3 +124,30 @@ test("restricted tabs refuse dictation but still allow voice tab navigation", as
     await route({ action: "autoSend", token: "one" });
   }
 });
+
+test("unpunctuated draft waits for silence and submits once", async () => {
+  const b = browser("Submit message");
+  const { chrome, route } = b.context;
+  let badge;
+  chrome.action.setBadgeText = ({ text }) => {
+    badge = text;
+  };
+  chrome.action.setTitle = () => {};
+  chrome.windows.getLastFocused = async () => ({ focused: true, id: 1 });
+  chrome.tabs.query = async () => [
+    { id: 1, active: true, url: "http://127.0.0.1:3773/" },
+  ];
+  chrome.scripting = {
+    executeScript: async ({ args }) => [{ result: b.run(args[0]) }],
+  };
+  await route({
+    action: "draft",
+    text: "Tell me a joke about C programmers",
+    token: "test",
+  });
+  assert.equal(badge, "WAIT");
+  assert.equal(b.sent(), 0);
+  await route({ action: "autoSend", token: "test" });
+  await route({ action: "autoSend", token: "test" });
+  assert.equal(b.sent(), 1);
+});

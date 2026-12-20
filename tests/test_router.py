@@ -117,3 +117,13 @@ def test_silence_requires_new_audio_and_speech_cancels():
             assert gate.update(False) is None
         assert gate.update(False) == {"action": "autoSend", "token": "two"}
         assert gate.update(False) is None
+
+
+def test_auto_send_does_not_rely_on_transcriber_punctuation():
+    router = Router(awake=True, automatic=True)
+    prompt = "Tell me a joke about C programmers"
+    for ending in ("", ".", "?"):
+        draft = router.route(prompt + ending)
+        assert draft and draft["token"] and draft["text"] == prompt + ending
+    for fragment in ("Tell me a joke about", prompt + ",", prompt + "…"):
+        assert "token" not in (router.route(fragment) or {})
