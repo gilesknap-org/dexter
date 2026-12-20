@@ -333,7 +333,7 @@ def test_similar_actions_need_a_margin():
         "Discard drafft",
         "Please press enter",
         "Please control W",
-        "Please open palette",
+        "Please open palette settings",
         "Please enable auto send",
         "Please select that",
         "Show lines",
@@ -346,3 +346,12 @@ def test_similar_actions_need_a_margin():
 )
 def test_conversation_does_not_expand_sensitive_controls(phrase: str):
     assert command(phrase) == {"action": "draft", "text": phrase}
+
+
+def test_switch_thread_to_transcribed_as_two():
+    for phrase in (
+        "Switch thread to Dexter PR Manager",
+        "Switch thread Two. Dexter PR Manager.",
+    ):
+        assert command(phrase) == command("Switch to thread Dexter PR Manager")
+    assert command("Switch thread two")["action"] == "feedback"

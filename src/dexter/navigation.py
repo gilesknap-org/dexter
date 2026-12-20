@@ -111,6 +111,8 @@ def rank(phrase: str) -> list[tuple[float, str]]:
 
 def request(key: str, trace: Trace | None = None) -> Message | None:
     phrase = conversational(key)
+    # Speech recognition can split “switch thread to <title>” at “two”.
+    phrase = re.sub(r"^switch thread (?:to|two) (?=\S)", "switch to thread ", phrase)
     if trace is not None:
         trace.update(normalized=phrase, match="pattern")
     for intent, aliases in COMMANDS.items():

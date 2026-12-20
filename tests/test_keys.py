@@ -180,7 +180,13 @@ def test_palette_is_an_immediate_shortcut():
     router = Router(automatic=True, classify=Mock(side_effect=AssertionError))
     assert router.route("Open palette") is None
     router.awake = True
-    for phrase in ("Open palette.", "Open the command palette"):
+    for phrase in (
+        "Open palette.",
+        "Open the command palette",
+        "Please open the palette",
+        "Open pallet",
+        "Open the command palette please",
+    ):
         assert router.route(phrase) == {"action": "keyChord", "text": "key:LEFTCTRL+K"}
     assert router.route("Open issues") == {"action": "draft", "text": "Open issues"}
     assert router.route("Dictate literally open palette") == {

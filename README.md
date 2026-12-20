@@ -46,7 +46,8 @@ The CPU runs both models. No model service or API key is needed.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
   “Cancel” dismisses hints. Keep Chrome focused during virtual key input.
 - Say “open palette” in T3, pause until the search field has focus, then
-  say “open issues”. Say “select that” to accept the highlighted result.
+  say “open issues”. “Please open the palette” and a transcription of
+  “open pallet” also work. Say “select that” to accept the highlighted result.
   Use “arrow down” or “arrow up” to change the highlight first.
 - In the Issues search box, dictate a query, then say “apply search”.
   Say “Tab” until the desired GitHub issue row has keyboard focus, then
@@ -216,7 +217,8 @@ not answer or run a tool. Try these requests.
 - “Show the sidebar”, “hide thread details”, “toggle the sidebar” or
   “open a new thread”. New thread clicks T3's main sidebar button and uses its
   configured default project behaviour.
-- “Switch to thread Dexter PR Manager”, “switch to the Release T3 thread”
+- “Switch to thread Dexter PR Manager”, “switch thread to Dexter PR Manager”,
+  “switch to the Release T3 thread”
   or “switch to thread named Speech in Dexter”.
   The latter includes the displayed project name.
 - “Take me back to the thread about microphone latency” searches for

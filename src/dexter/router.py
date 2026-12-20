@@ -285,7 +285,11 @@ class Router:
             return {"action": command}
         if query := composer_query(key, text):
             return query
-        if key in PALETTE:
+        # Normalize only this navigation command, never arbitrary key chords.
+        palette = re.sub(r" pallet$", " palette", navigation.conversational(key))
+        if palette in PALETTE:
+            if trace is not None and key != palette:
+                trace.update(normalized=palette, match="pattern")
             key = "control k"
         if chord := parse_chord(key):
             return self.shortcuts.request(chord)
