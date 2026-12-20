@@ -933,10 +933,14 @@ test("a numbered choice needs the displayed question in the same thread", async 
   await b.route({
     action: "notice",
     request: "q",
-    text: "Choose thread one",
+    text: "Choose thread one\n1. Speech in Dexter\n2. Speech in Audio",
     choices: "yes",
   });
-  assert.equal(box.textContent, "Choose thread one");
+  assert.equal(box.style.whiteSpace, "pre-line");
+  assert.deepEqual(box.textContent.split("\n").slice(1), [
+    "1. Speech in Dexter",
+    "2. Speech in Audio",
+  ]);
   await b.route({ action: "inspect", request: "pick", choice: "q" });
   await b.route({ action: "selectThread", request: "pick", id: "two" });
   await assert.rejects(

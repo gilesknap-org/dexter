@@ -117,10 +117,12 @@ def test_panel_prose_stays_out_of_title_search_and_classification(
 def test_context():
     nav = Navigator()
     rows = [A, B, C]
-    assert (
-        nav.resolve(command("Switch to the Speech T3 thread"), rows)["action"]
-        == "notice"
-    )
+    answer = nav.resolve(command("Switch to the Speech T3 thread"), rows)
+    assert answer["action"] == "notice"
+    assert answer["text"].splitlines()[1:] == [
+        "1. Speech in Dexter",
+        "2. Speech in Audio",
+    ]
     assert nav.resolve(command("Choose thread two"), rows)["id"] == "3"
     assert (
         nav.resolve(command("Switch to thread named Speech in Dexter"), rows)["id"]

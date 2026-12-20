@@ -1021,7 +1021,10 @@ function execute({
           timer.textContent=left+"s";setTimeout(tick,500);
         };
         setTimeout(tick,500);
-      } else box.textContent = text.slice(0, 1200);
+      } else {
+        if (choices === "yes") box.style.whiteSpace = "pre-line";
+        box.textContent = text.slice(0, 1200);
+      }
       document.body.append(box);
       globalThis.dexterNotice = {
         box,
