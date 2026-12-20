@@ -123,6 +123,14 @@ def request(key: str, trace: Trace | None = None) -> Message | None:
 
     move = re.fullmatch(rf"({OPEN}) (?:the )?(.+)", phrase)
     subject = move[2] if move else phrase
+    # “Last” can mean the last visit or the most recent activity. Do not
+    # let spelling similarity to “latest” silently choose a destination.
+    if re.fullmatch(r"(?:t3 )?last (?:t3 )?thread", subject):
+        return {
+            "action": "feedback",
+            "text": "Say Go back for the last visit or Latest thread "
+            "for recent activity.",
+        }
     relative = re.fullmatch(
         r"(?:t3 )?(next|previous|prior|most recent|most recently active|latest"
         r"|last active) (?:t3 )?(thread|tab)",
@@ -200,7 +208,7 @@ def request(key: str, trace: Trace | None = None) -> Message | None:
         )
         or (
             move
-            and re.fullmatch(r"(?:\w+ ){1,3}(?:thread|tab)", subject)
+            and re.fullmatch(r"(?:\w+ ){1,3}tab", subject)
             and move[1] not in {"show me", "bring up"}
         )
         or (
@@ -217,6 +225,9 @@ def request(key: str, trace: Trace | None = None) -> Message | None:
             "text": "Say next tab, previous thread or switch to thread named "
             "followed by the title. For text say Dictate literally.",
         }
+    # A suffix alone cannot distinguish a thread title from a coding request.
+    if move and subject.endswith(" thread") and move[1] not in {"show me", "bring up"}:
+        return {"action": "draft", "text": key}
     return None
 
 

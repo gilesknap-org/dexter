@@ -226,7 +226,8 @@ not answer or run a tool. Try these requests.
   full description, including “about”. Descriptions require a numbered
   choice even when just one row matches.
 - “Most recently active thread” picks the shortest displayed age among
-  other rows. “Go back” and “go forward” follow up to 50 active threads
+  other rows. “Last thread” asks you to clarify whether you mean “go back”
+  or “latest thread”. “Go back” and “go forward” follow up to 50 active threads
   observed during sidebar requests in this document. A manual visit between
   requests may be missed. Switching documents resets this history.
 - “Which threads are busy?” looks for Working, Goal and Setting up.
@@ -248,7 +249,9 @@ For titles longer than five words, titles with connecting words like “and”
 or “in”, or titles that sound like code, use “switch to the thread called …”
 followed by the full title. Dexter keeps ambiguous requests like “open
 thread dump file” or “switch to tabs instead of spaces” as editable text
-without starting auto-send. Say “send it” to submit the draft.
+without starting auto-send. The same applies to ambiguous wording like
+“move to the GPU thread”. Say “switch to thread GPU” to navigate or
+“send it” to submit the draft.
 “Go back to thread safety” stays in your prompt.
 “Switch to the main thread”, “what is running?” and “show me the one where
 the tests fail” remain ordinary prompts. To dictate an exact command, say

@@ -307,7 +307,6 @@ def test_unmarked_title_and_local_suggestions():
         "Please switch to a different tab",
         "Please choose thread seven",
         "Switch to the next thread or previous thread",
-        "Please switch to the Release thread",
         "Switch to thread named " + "long " * 40,
     ],
 )
@@ -398,6 +397,12 @@ def test_possible_tag_or_tab_is_held_verbatim():
         "Move to threads for the worker pool.",
         "Open the threads view and check the counts.",
         "Open tab handling code and add logging.",
+        "Please switch to the Release thread",
+        "Move to the GPU thread.",
+        "Switch to the IO thread.",
+        "Go to the event loop thread.",
+        "Switch to a dedicated thread.",
+        "Move to Python thread.",
     ],
 )
 def test_ambiguous_movement_preserves_text_without_sending(phrase: str):
@@ -412,3 +417,14 @@ def test_explicit_title_bypasses_prose_guard():
     title = "thread dump and logging in the scanner"
     assert command("Switch to thread named " + title)["target"] == title
     assert command("Go to the T3 thread " + title)["target"] == title
+
+
+@pytest.mark.parametrize(
+    "phrase", ["Last thread", "Go to the last thread", "Switch to the last T3 thread"]
+)
+def test_last_thread_requires_disambiguation(phrase: str):
+    result = command(phrase)
+    assert result["action"] == "feedback"
+    assert "Go back" in result["text"] and "Latest thread" in result["text"]
+    assert command("Go back") == {"action": "inspect", "intent": "back"}
+    assert command("Latest thread") == {"action": "inspect", "intent": "recent"}
