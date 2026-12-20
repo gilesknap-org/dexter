@@ -23,6 +23,7 @@ ROWS = [
 CONTEXT = {
     "app": "T3",
     "sidebar": True,
+    "rightPanel": False,
     "details": False,
     "draft": False,
     "help": False,

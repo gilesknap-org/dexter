@@ -44,6 +44,11 @@ function execute({
       !node.disabled &&
       node.getAttribute("aria-disabled") !== "true" &&
       !node.closest("[inert],[hidden],[aria-hidden=true]");
+    const panelSelectors = {
+      Sidebar: 'button[data-slot="sidebar-trigger"]',
+      RightPanel: "button[data-right-panel-toggle]",
+      Details: 'button[aria-label="Toggle thread details panel"]',
+    };
     if (routing || action === "inspect" || action === "selectThread") {
       if (
         !t3 ||
@@ -148,10 +153,9 @@ function execute({
         const context = routing
           ? {
               app: "T3",
-              sidebar: pressed('button[data-slot="sidebar-trigger"]'),
-              details: pressed(
-                'button[aria-label="Toggle thread details panel"]',
-              ),
+              sidebar: pressed(panelSelectors.Sidebar),
+              rightPanel: pressed(panelSelectors.RightPanel),
+              details: pressed(panelSelectors.Details),
               help: !!help?.dialog.open,
               draft: !!(editor && read()),
             }
@@ -735,13 +739,9 @@ function execute({
         throw Error("T3 control unavailable or ambiguous");
       return nodes[0];
     }
-    const panel = /^(show|hide|toggle)(Sidebar|Details)$/.exec(action);
+    const panel = /^(show|hide|toggle)(Sidebar|RightPanel|Details)$/.exec(action);
     if (panel) {
-      const button = control(
-        panel[2] === "Sidebar"
-          ? 'button[data-slot="sidebar-trigger"]'
-          : 'button[aria-label="Toggle thread details panel"]',
-      );
+      const button = control(panelSelectors[panel[2]]);
       if (panel[1] === "toggle") {
         button.click();
         return;

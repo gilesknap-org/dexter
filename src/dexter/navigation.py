@@ -26,15 +26,16 @@ PANEL_NAMES = {
     "Sidebar": (
         "sidebar",
         "side bar",
-        "side panel",
-        "sidepanel",
-        "side pane",
         "left panel",
         "left pane",
         "left sidebar",
         "left side bar",
         "left side panel",
+        "left side pane",
+        "left sidepanel",
         "left hand panel",
+        "left hand side panel",
+        "left hand sidebar",
         "thread list",
         "list of threads",
     ),
@@ -45,12 +46,23 @@ PANEL_NAMES = {
         "thread details panel",
         "details pane",
         "thread details pane",
+    ),
+    "RightPanel": (
+        "side panel",
+        "sidepanel",
+        "side pane",
+        "workspace panel",
+        "workspace pane",
         "right panel",
         "right pane",
         "right sidebar",
         "right side bar",
         "right side panel",
+        "right side pane",
+        "right sidepanel",
         "right hand panel",
+        "right hand side panel",
+        "right hand sidebar",
     ),
 }
 PANELS = {
@@ -626,12 +638,15 @@ def routing_context(value: object) -> dict[str, Any]:
         or any(type(value.get(k)) is not bool for k in ("draft", "help"))
     ):
         raise ValueError
-    for name in ("sidebar", "details"):
+    for name in ("sidebar", "rightPanel", "details"):
         if name not in value or (
             value[name] is not None and type(value[name]) is not bool
         ):
             raise ValueError
-    return {k: value[k] for k in ("app", "draft", "help", "sidebar", "details")}
+    return {
+        k: value[k]
+        for k in ("app", "draft", "help", "sidebar", "rightPanel", "details")
+    }
 
 
 class Bridge:

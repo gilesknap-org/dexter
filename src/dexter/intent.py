@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from .navigation import (
+    PANEL_NAMES,
     PANELS,
     Message,
     Navigator,
@@ -30,6 +31,16 @@ LABELS = (
     "help",
     "closeHelp",
     *PANELS,
+)
+
+
+# Match explicit directions before shorter names such as “sidebar”.
+PANEL_TARGETS = {
+    name: target for target, names in PANEL_NAMES.items() for name in names
+}
+PANEL_TARGETS.update({"detail": "Details", "information pane": "Details"})
+PANEL_PATTERN = re.compile(
+    r"\b(?:" + "|".join(sorted(PANEL_TARGETS, key=len, reverse=True)) + r")\b"
 )
 
 
@@ -89,13 +100,16 @@ def eligible(text: str, help_open: bool) -> list[str]:
         "named|called|about|help|which|what|busy|running|waiting|input"
     ):
         verb = "show" if show else "hide" if hide else "toggle"
+        targets = {PANEL_TARGETS[name] for name in PANEL_PATTERN.findall(key)}
         if has(
-            r"side ?bar|side panel|(?:thread|chat|conversation) list|"
+            r"(?:chat|conversation) list|"
             r"list of (?:my )?(?:threads|chats|conversations)"
         ):
-            return ["draft", verb + "Sidebar"]
-        if has("details?|right panel|information pane"):
-            return ["draft", verb + "Details"]
+            targets.add("Sidebar")
+        if len(targets) == 1:
+            return ["draft", verb + targets.pop()]
+        if targets:
+            return ["draft"]
     return labels
 
 
@@ -163,7 +177,10 @@ What voice commands are available => help
 Put away the command list => closeHelp
 Reveal my conversation list => showSidebar
 Bring up the conversation details => showDetails
-Get the side panel out of my way => hideSidebar
+Get the side panel out of my way => hideRightPanel
+Restore the right sidebar => showRightPanel
+Toggle the workspace panel => toggleRightPanel
+Restore the left side panel => showSidebar
 I want to see my conversations => showSidebar
 Tuck the information pane away => hideDetails
 Are any agents waiting for a response => input
