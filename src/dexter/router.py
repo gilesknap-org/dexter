@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .claude import ACTIONS, candidate
+from .keys import parse_chord
 
 WORDS: dict[str, str] = dict(
     zip(
@@ -122,6 +123,13 @@ class Router:
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
         groups["Chrome and Vimium"].append(["click Delta Foxtrot (DF)"])
+        groups["Keyboard"] = [
+            ["Control C", "Control X", "Control V", "Control Z"],
+            ["Alt X", "Shift Tab", "Control Shift P"],
+            ["Space", "Escape", "Backspace", "Arrow down"],
+            ["Press Home", "Press End", "Page up", "Page down"],
+            ["Press Delete", "Press F5", "Press A"],
+        ]
         return {"action": "help", "text": json.dumps(groups)}
 
     def is_wake_phrase(self, text: str) -> bool:
@@ -168,6 +176,8 @@ class Router:
             if command in {"autoOn", "autoOff"}:
                 self.automatic = command == "autoOn"
             return {"action": command}
+        if chord := parse_chord(key):
+            return {"action": "keyChord", "text": chord}
         if key.startswith("click "):
             parts = key.split()[1:]
             hint = "".join(WORDS.get(p, p) for p in parts)
@@ -188,7 +198,12 @@ class Router:
 
 def complete(text: str) -> bool:
     """Conservative local heuristic for a finished dictated sentence."""
-    words = normalize(text).split()
+    phrase = normalize(text)
+    if phrase == "yes do that" and not text.rstrip().endswith(
+        (",", "...", "…", ":", ";", "-", "—", "?")
+    ):
+        return True
+    words = phrase.split()
     unfinished = {
         "a",
         "an",
