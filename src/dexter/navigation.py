@@ -146,14 +146,19 @@ def request(key: str, trace: Trace | None = None) -> Message | None:
             if not explicit and not target.startswith(
                 ("about ", "where ", "working on ")
             ):
-                if (
-                    move[1] in ("show me", "bring up") and target not in incomplete
-                ) or re.match(
-                    r"(?:local storage|safety|safe|pool|implementation"
-                    r"|synchronization)\b",
-                    target,
+                # Unmarked titles share a prefix with coding instructions.
+                # Leave uncertain text editable and require an explicit send.
+                if target not in incomplete and (
+                    move[1] in ("show me", "bring up")
+                    or len(target.split()) > 5
+                    or re.search(r"\b(?:and|or|then|in|for|instead|with)\b", target)
+                    or re.match(
+                        r"(?:local|safety|safe|pool|implementation|synchronization"
+                        r"|based|per|dump|creation|s|handling)\b",
+                        target,
+                    )
                 ):
-                    return None
+                    return {"action": "draft", "text": key}
             if target not in incomplete and len(phrase) <= 180:
                 result = {"action": "inspect", "intent": "find", "target": target}
                 if title[2]:
@@ -170,6 +175,10 @@ def request(key: str, trace: Trace | None = None) -> Message | None:
     # “Tag” is valid coding vocabulary and a possible mishearing of “tab”.
     # Keep the words for manual submission without switching tabs.
     if move and re.fullmatch(r"(?:next|previous|prior) tag", subject):
+        return {"action": "draft", "text": key}
+    if move and re.fullmatch(r"(?:threads|tabs?) .+", subject):
+        # Plural “threads” is also a strong spelling match for “thread”.
+        # Keep prose out of fuzzy matching and the optional classifier.
         return {"action": "draft", "text": key}
     if fuzzy := approximate(subject, bool(move), trace):
         return fuzzy

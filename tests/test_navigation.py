@@ -380,3 +380,35 @@ def test_possible_tag_or_tab_is_held_verbatim():
     router = Router(awake=True, automatic=True)
     phrase = "Go to previous tag."
     assert router.route(phrase) == {"action": "draft", "text": phrase}
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "Go to the thread handling code and add logging.",
+        "Go to thread creation in main.py and refactor it.",
+        "Switch to thread-based concurrency in the scanner.",
+        "Move to thread per request model in the server.",
+        "Switch to thread local variables in the parser.",
+        "Go to the thread's run method and add a lock.",
+        "Open thread dump file.",
+        "Switch to tabs instead of spaces.",
+        "Move to tabs for indentation.",
+        "Switch to threads instead of processes for the downloader.",
+        "Move to threads for the worker pool.",
+        "Open the threads view and check the counts.",
+        "Open tab handling code and add logging.",
+    ],
+)
+def test_ambiguous_movement_preserves_text_without_sending(phrase: str):
+    def unexpected(_: str) -> str:
+        raise AssertionError("remote classification")
+
+    router = Router(awake=True, automatic=True, classify=unexpected)
+    assert router.route(phrase) == {"action": "draft", "text": phrase}
+
+
+def test_explicit_title_bypasses_prose_guard():
+    title = "thread dump and logging in the scanner"
+    assert command("Switch to thread named " + title)["target"] == title
+    assert command("Go to the T3 thread " + title)["target"] == title

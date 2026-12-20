@@ -176,6 +176,9 @@ class Router:
         groups = {"Listening": [wake, [self.sleep]]}
         for title, actions in GROUPS.items():
             groups[title] = [list(phrases) for phrases in actions.values()]
+        groups["T3 prompts"].append(
+            ["Cancel (clear draft)", "Cancel send (keep draft)"]
+        )
         groups["T3 prompts"].append(["Dictate literally … (manual send)"])
         groups["T3 navigation"].append(list(PALETTE))
         groups["T3 navigation"].extend(

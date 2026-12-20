@@ -244,7 +244,11 @@ guidance. “Go to thread two” looks for a title, while “choose thread two�
 selects a numbered suggestion. Keyboard shortcuts, sending, discarding,
 selecting a result and creating a thread never use spelling correction.
 
-For a title that sounds like code, use “switch to the thread called main”.
+For titles longer than five words, titles with connecting words like “and”
+or “in”, or titles that sound like code, use “switch to the thread called …”
+followed by the full title. Dexter keeps ambiguous requests like “open
+thread dump file” or “switch to tabs instead of spaces” as editable text
+without starting auto-send. Say “send it” to submit the draft.
 “Go back to thread safety” stays in your prompt.
 “Switch to the main thread”, “what is running?” and “show me the one where
 the tests fail” remain ordinary prompts. To dictate an exact command, say
