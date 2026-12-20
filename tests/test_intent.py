@@ -28,6 +28,9 @@ CONTEXT = {
 @pytest.mark.parametrize(
     ("text", "target"),
     [
+        ("Reveal the left-hand side pane", "showSidebar"),
+        ("Restore the left hand sidepanel", "showSidebar"),
+        ("Reveal the right hand side bar", "showRightPanel"),
         ("Restore the left side panel", "showSidebar"),
         ("Reveal the left-hand side panel", "showSidebar"),
         ("Tuck the side bar away", "hideSidebar"),

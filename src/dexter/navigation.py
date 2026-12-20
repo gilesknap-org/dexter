@@ -22,20 +22,29 @@ PANEL_VERBS = {
     "hide": ("hide", "close", "collapse", "dismiss", "shut", "put away"),
     "toggle": ("toggle",),
 }
+
+
+def directional_names(side: str) -> tuple[str, ...]:
+    return tuple(
+        f"{prefix} {name}"
+        for prefix in (side, f"{side} hand")
+        for name in (
+            "panel",
+            "pane",
+            "sidebar",
+            "side bar",
+            "side panel",
+            "side pane",
+            "sidepanel",
+        )
+    )
+
+
 PANEL_NAMES = {
     "Sidebar": (
         "sidebar",
         "side bar",
-        "left panel",
-        "left pane",
-        "left sidebar",
-        "left side bar",
-        "left side panel",
-        "left side pane",
-        "left sidepanel",
-        "left hand panel",
-        "left hand side panel",
-        "left hand sidebar",
+        *directional_names("left"),
         "thread list",
         "list of threads",
     ),
@@ -53,16 +62,7 @@ PANEL_NAMES = {
         "side pane",
         "workspace panel",
         "workspace pane",
-        "right panel",
-        "right pane",
-        "right sidebar",
-        "right side bar",
-        "right side panel",
-        "right side pane",
-        "right sidepanel",
-        "right hand panel",
-        "right hand side panel",
-        "right hand sidebar",
+        *directional_names("right"),
     ),
 }
 PANELS = {

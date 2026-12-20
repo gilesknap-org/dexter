@@ -44,6 +44,9 @@ def test_router():
     [
         ("Could you please open the side panel for me?", "showRightPanel"),
         ("Show me my thread list, please.", "showSidebar"),
+        ("Open the left hand sidepanel", "showSidebar"),
+        ("Show the left-hand side pane", "showSidebar"),
+        ("Show the right hand side bar", "showRightPanel"),
         ("Close the left-hand panel", "hideSidebar"),
         ("Collapse the sidebar", "hideSidebar"),
         ("Toggle the side pane", "toggleRightPanel"),
