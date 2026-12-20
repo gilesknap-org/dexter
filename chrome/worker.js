@@ -1,5 +1,5 @@
 // Chrome serializes this function into the active tab's isolated world.
-function execute({ action, text }) {
+function execute({ action, text, token }) {
   try {
     if (!document.hasFocus()) throw Error("Focus Chrome first");
     const t3 =
@@ -88,7 +88,12 @@ function execute({ action, text }) {
       const expected = [read(), text].filter(Boolean).join(" ");
       document.execCommand("insertText", false, (read() ? " " : "") + text);
       if (read() !== expected) throw Error("Check draft");
-      globalThis.dexterDraft = { editor, url: location.href, text: expected };
+      globalThis.dexterDraft = {
+        editor,
+        url: location.href,
+        text: expected,
+        token,
+      };
       return;
     }
     if (!ownsDraft()) throw Error("No matching Dexter draft");
@@ -98,16 +103,24 @@ function execute({ action, text }) {
       if (editor.matches("textarea")) editor.select();
       else getSelection().selectAllChildren(editor);
       document.execCommand("delete");
-    } else if (action === "send") {
+    } else if (action === "send" || action === "autoSend") {
+      if (action === "autoSend" && (!token || previous.token !== token))
+        throw Error("Draft changed");
+
       const send = [...form.querySelectorAll("button")].find(
         (b) =>
           b.checkVisibility() &&
           !b.disabled &&
-          /^(Send|Send message)$/i.test(
+          b.getAttribute("aria-disabled") !== "true" &&
+          b.getAttribute("aria-busy") !== "true" &&
+          /^(Send|Send message|Submit message)$/i.test(
             b.getAttribute("aria-label") || b.innerText.trim(),
           ),
       );
-      if (!send) throw Error("Send unavailable");
+      if (!send)
+        throw Error(
+          "No enabled Send or Submit message button. Check whether T3 is busy.",
+        );
       send.click();
     }
     globalThis.dexterDraft = null;
@@ -117,12 +130,26 @@ function execute({ action, text }) {
 }
 
 let port;
+let pending;
+function interrupt() {
+  if (pending) status("ON", "Automatic send cancelled");
+  pending = undefined;
+}
+chrome.tabs.onActivated.addListener(interrupt);
+chrome.windows.onFocusChanged.addListener(interrupt);
+
 function status(text, title) {
   chrome.action.setBadgeText({ text });
   chrome.action.setTitle({ title });
 }
 async function route(message) {
   const { action } = message;
+  const scheduled = pending;
+  interrupt();
+  if (action === "speech" || action === "hold") return;
+  if (action === "autoSend" && scheduled?.token !== message.token) return;
+  if (action === "autoOn") return status("AUTO", "Automatic sending enabled");
+  if (action === "autoOff") return status("ON", "Manual sending");
   if (action === "sleep") return status("ZZ", "Listening for wake phrase");
   status("ON", "Dexter listening");
   if (action === "wake") return;
@@ -131,6 +158,7 @@ async function route(message) {
   const tabs = await chrome.tabs.query({ windowId: win.id });
   const index = tabs.findIndex((tab) => tab.active);
   if (index < 0) throw Error("No active tab");
+  if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return;
   if (action === "nextTab" || action === "prevTab") {
     const delta = action === "nextTab" ? 1 : -1;
     return chrome.tabs.update(
@@ -147,11 +175,19 @@ async function route(message) {
   if (typeof result.result === "string") port.postMessage(result.result);
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
+  if (action === "draft" && message.token) {
+    pending = { tab: tabs[index].id, token: message.token };
+    status(
+      "WAIT",
+      "Sending after four seconds of silence. Speak to interrupt.",
+    );
+  }
 }
 
 chrome.action.onClicked.addListener(() => {
   if (port) {
     port.disconnect();
+    interrupt();
     port = null;
     return status("", "Start Dexter");
   }
@@ -160,6 +196,7 @@ chrome.action.onClicked.addListener(() => {
     route(msg).catch((e) => status("?", e.message)),
   );
   port.onDisconnect.addListener(() => {
+    interrupt();
     port = null;
     status("OFF", chrome.runtime.lastError?.message || "Stopped");
   });

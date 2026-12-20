@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 
-function browser() {
+function browser(label = "Send message") {
   let sent = 0;
   const editor = {
     value: "",
@@ -17,13 +17,17 @@ function browser() {
     querySelectorAll: () => [
       {
         checkVisibility: () => true,
-        getAttribute: () => "Send message",
+        getAttribute: (name) => (name === "aria-label" ? label : null),
         click: () => sent++,
       },
     ],
   };
   const context = vm.createContext({
-    chrome: { action: { onClicked: { addListener() {} } } },
+    chrome: {
+      tabs: { onActivated: { addListener() {} } },
+      windows: { onFocusChanged: { addListener() {} } },
+      action: { onClicked: { addListener() {} } },
+    },
     location: { origin: "http://127.0.0.1:3773", href: "/thread/1" },
     document: {
       title: "T3 Code",
@@ -63,4 +67,27 @@ test("no dictation in an unrelated tab", () => {
   b.context.location.origin = "https://example.org";
   b.run({ action: "draft", text: "Private" });
   assert.equal(b.editor.value, "");
+});
+
+test("T3 Submit message works, alternate actions stay untouched", () => {
+  for (const label of [
+    "Submit message",
+    "Steer message",
+    "Queue message",
+    "Resume thread",
+  ]) {
+    const b = browser(label);
+    b.run({ action: "draft", text: "Hello" });
+    b.run({ action: "send" });
+    assert.equal(b.sent(), label === "Submit message" ? 1 : 0);
+  }
+});
+test("automatic send is bound to one draft revision", () => {
+  const b = browser("Submit message");
+  b.run({ action: "draft", text: "Hello", token: "a" });
+  b.run({ action: "draft", text: "again", token: "b" });
+  b.run({ action: "autoSend", token: "a" });
+  assert.equal(b.sent(), 0);
+  b.run({ action: "autoSend", token: "b" });
+  assert.equal(b.sent(), 1);
 });

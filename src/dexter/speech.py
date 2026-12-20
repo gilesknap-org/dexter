@@ -4,8 +4,9 @@ import hashlib
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,36 @@ def recognize(samples: Any, recognizer: Any) -> str:
     return str(stream.result.text).strip()
 
 
-def listen() -> Iterator[str]:
+class SilenceGate:
+    """Require both real time and fresh quiet audio after transcription."""
+
+    def __init__(self) -> None:
+        self.token = ""
+        self.frames = 0
+        self.start = 0.0
+
+    def arm(self, token: str) -> None:
+        self.token = token
+        self.frames = 0
+        self.start = time.monotonic()
+
+    def update(self, talking: bool) -> dict[str, str] | None:
+        if not self.token:
+            return None
+        if talking:
+            self.token = ""
+            return {"action": "speech"}
+        self.frames += 512
+        if self.frames >= 4 * 16000 and time.monotonic() - self.start >= 4:
+            token, self.token = self.token, ""
+            return {"action": "autoSend", "token": token}
+        return None
+
+
+def listen(
+    gate: SilenceGate | None = None,
+    notify: Callable[[dict[str, str]], None] | None = None,
+) -> Iterator[str]:
     from importlib import import_module
 
     so: Any = import_module("sherpa_onnx")
@@ -74,6 +104,10 @@ def listen() -> Iterator[str]:
                 vad.accept_waveform(
                     np.frombuffer(block, dtype="<i2").astype("float32") / 32768
                 )
+                if gate and notify and gate.token:
+                    event = gate.update(vad.is_speech_detected() or not vad.empty())
+                    if event:
+                        notify(event)
                 while not vad.empty():
                     text = recognize(vad.front.samples, recognizer)
                     vad.pop()

@@ -85,3 +85,35 @@ def test_send_aliases_require_a_separate_utterance():
         prompt = f"Explain what happens when I {phrase}"
         assert router.route(prompt) == {"action": "draft", "text": prompt}
         assert router.route(phrase) == {"action": "send"}
+
+
+def test_automatic_is_opt_in_and_resets_on_sleep():
+    r = Router(awake=True)
+    text = "Please investigate the failing tests."
+    assert "token" not in (r.route(text) or {})
+    assert r.route("Enable automatic sending") == {"action": "autoOn"}
+    assert "token" in (r.route(text) or {})
+    for partial in ("Can you look at the", "Please investigate this and.", "Well..."):
+        assert "token" not in (r.route(partial) or {})
+    assert r.route("Wait") == {"action": "hold"}
+    r.route(r.sleep)
+    assert not r.automatic
+
+
+def test_silence_requires_new_audio_and_speech_cancels():
+    from unittest.mock import patch
+
+    from dexter.speech import SilenceGate
+
+    gate = SilenceGate()
+    with patch("dexter.speech.time.monotonic", return_value=0):
+        gate.arm("one")
+        for _ in range(126):
+            assert gate.update(False) is None
+        assert gate.update(True) == {"action": "speech"}
+        gate.arm("two")
+    with patch("dexter.speech.time.monotonic", return_value=5):
+        for _ in range(124):
+            assert gate.update(False) is None
+        assert gate.update(False) == {"action": "autoSend", "token": "two"}
+        assert gate.update(False) is None

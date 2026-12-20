@@ -1,6 +1,7 @@
 """Route complete utterances without giving speech arbitrary keyboard access."""
 
 import re
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -48,6 +49,7 @@ class Router:
     wake: str = "Hey Dexter"
     sleep: str = "Dexter, go to sleep"
     awake: bool = False
+    automatic: bool = False
     classify: Callable[[str], str] | None = None
 
     def __post_init__(self) -> None:
@@ -62,6 +64,7 @@ class Router:
         key = normalize(text)
         if key == normalize(self.sleep):
             self.awake = False
+            self.automatic = False
             return {"action": "sleep"}
         if key == normalize(self.wake):
             self.awake = True
@@ -75,6 +78,11 @@ class Router:
                 return {"action": command}
         if not self.awake or not key:
             return None
+        if key in {"enable automatic sending", "disable automatic sending"}:
+            self.automatic = key.startswith("enable")
+            return {"action": "autoOn" if self.automatic else "autoOff"}
+        if key in {"hold on", "wait", "cancel send"}:
+            return {"action": "hold"}
         if key in COMMANDS:
             return {"action": COMMANDS[key]}
         if key.startswith("click "):
@@ -89,4 +97,49 @@ class Router:
             action = self.classify(text)
             if action in ACTIONS:
                 return {"action": action}
-        return {"action": "draft", "text": text.strip()}
+        draft = {"action": "draft", "text": text.strip()}
+        if self.automatic and complete(text):
+            draft["token"] = secrets.token_hex(12)
+        return draft
+
+
+def complete(text: str) -> bool:
+    """Conservative local heuristic for a finished dictated sentence."""
+    words = normalize(text).split()
+    unfinished = {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "because",
+        "if",
+        "so",
+        "then",
+        "with",
+        "to",
+        "for",
+        "that",
+        "which",
+        "when",
+        "where",
+        "while",
+        "of",
+        "in",
+        "at",
+        "is",
+        "like",
+        "um",
+        "uh",
+        "also",
+        "please",
+        "can",
+        "could",
+    }
+    return (
+        len(words) >= 4
+        and words[-1] not in unfinished
+        and text.rstrip().endswith((".", "?", "!"))
+        and not text.rstrip().endswith("...")
+    )

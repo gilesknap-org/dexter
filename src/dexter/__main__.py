@@ -110,18 +110,22 @@ def main(args: Sequence[str] | None = None) -> None:
         Thread(target=keyboard, daemon=True).start()
         status("starting")
         emit({"action": "sleep"})
+    gate = None
     if options.mode == "simulate":
         lines = sys.stdin
     else:
-        from .speech import listen
+        from .speech import SilenceGate, listen
 
-        lines = listen()
+        gate = SilenceGate()
+        lines = listen(gate, emit if native else None)
     try:
         for line in lines:
             action = router.route(line)
             if native:
                 status(action["action"] if action else "sleeping")
             if action and native:
+                if gate:
+                    gate.arm(action.get("token", ""))
                 emit(action)
             elif not native:
                 print(action or "Sleeping", flush=True)
