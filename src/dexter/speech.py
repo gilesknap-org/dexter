@@ -45,6 +45,21 @@ def recognize(samples: Any, recognizer: Any) -> str:
     return str(stream.result.text).strip()
 
 
+def recognize_wake(
+    samples: Any, recognizer: Any, matches: Callable[[str], bool]
+) -> str:
+    """Retry short, isolated calls without broadening the wake vocabulary."""
+    first = recognize(samples, recognizer)
+    if matches(first) or len(samples) > 2 * 16000:
+        return first
+    # At 16 kHz, add 250 ms of leading and 400 ms of trailing silence.
+    # Only a standalone wake phrase may replace the original transcript.
+    retry = recognize(
+        np.pad(np.asarray(samples, dtype=np.float32), (4000, 6400)), recognizer
+    )
+    return retry if matches(retry) else first
+
+
 class SilenceGate:
     """Require both real time and fresh quiet audio after transcription."""
 
@@ -75,6 +90,7 @@ def listen(
     gate: SilenceGate | None = None,
     notify: Callable[[dict[str, str]], None] | None = None,
     asleep: Callable[[], bool] = lambda: False,
+    matches_wake: Callable[[str], bool] | None = None,
 ) -> Iterator[str]:
     from importlib import import_module
 
@@ -99,13 +115,19 @@ def listen(
     normal = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
     config.silero_vad.threshold = 0.32
     config.silero_vad.min_speech_duration = 0.12
+    config.silero_vad.min_silence_duration = 0.45
     wake = so.VoiceActivityDetector(config, buffer_size_in_seconds=60)
     vad = wake if asleep() else normal
     cmd = ["pw-record", "--rate=16000", "--channels=1", "--format=s16", "--raw", "-"]
     with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
         assert proc.stdout
+        ready = False
         try:
             while len(block := proc.stdout.read(1024)) == 1024:
+                if not ready:
+                    ready = True
+                    if notify and asleep():
+                        notify({"action": "sleep"})
                 detector = wake if asleep() else normal
                 if detector is not vad:
                     vad = detector
@@ -118,7 +140,12 @@ def listen(
                     if event:
                         notify(event)
                 while not vad.empty():
-                    text = recognize(vad.front.samples, recognizer)
+                    if vad is wake and matches_wake:
+                        text = recognize_wake(
+                            vad.front.samples, recognizer, matches_wake
+                        )
+                    else:
+                        text = recognize(vad.front.samples, recognizer)
                     vad.pop()
                     if text:
                         yield text
