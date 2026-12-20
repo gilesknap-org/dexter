@@ -164,12 +164,12 @@ test("unpunctuated draft waits for silence and submits once", async () => {
     text: "Tell me a joke about C programmers",
     token: "test",
   });
-  assert.equal(badge, "WAIT");
+  assert.equal(badge, "4s");
   assert.equal(b.sent(), 0);
   await route({ action: "autoSend", token: "test" });
-  assert.equal(badge, "SENT");
+  assert.equal(badge, "OK");
   await route({ action: "autoSend", token: "test" });
-  assert.equal(badge, "SENT");
+  assert.equal(badge, "OK");
   assert.equal(b.sent(), 1);
 });
 
@@ -299,7 +299,7 @@ test("manual and automatic sends wait for normal submit exactly once", async () 
     const token = action === "autoSend" ? "revision" : undefined;
     await b.route({ action: "draft", text: "Please check this", token });
     await b.route({ action, token });
-    assert.equal(b.badge(), "BUSY");
+    assert.equal(b.badge(), "BSY");
     b.setLabel("Steer message");
     await b.tick();
     assert.equal(b.sent(), 0);
@@ -307,7 +307,7 @@ test("manual and automatic sends wait for normal submit exactly once", async () 
     await b.tick();
     await b.tick();
     assert.equal(b.sent(), 1);
-    assert.equal(b.badge(), "SENT");
+    assert.equal(b.badge(), "OK");
   }
 });
 test("deferred submission is cancelled when draft, focus or instructions change", async () => {
@@ -354,4 +354,21 @@ test("keyboard shortcuts require page focus and preserve the caret", () => {
   b.context.document.hasFocus = () => false;
   assert.match(b.run(chord).failure, /Focus Chrome/);
   assert.equal(b.sent(), 0);
+});
+
+test("compact badges keep the complete explanation in the tooltip", async () => {
+  const { context } = browser();
+  let badge, tooltip;
+  context.chrome.action.setBadgeText = ({ text }) => {
+    badge = text;
+  };
+  context.chrome.action.setTitle = ({ title }) => {
+    tooltip = title;
+  };
+  await context.route({ action: "wake", automatic: "on" });
+  assert.equal(badge, "AUT");
+  assert.match(tooltip, /automatic sending enabled/);
+  context.status("LONGER", "Full status description");
+  assert.equal(badge, "LON");
+  assert.match(tooltip, /Full status description/);
 });
