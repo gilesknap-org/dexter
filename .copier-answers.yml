@@ -1,0 +1,16 @@
+# Changes here will be overwritten by Copier
+_commit: 5.6.0
+_src_path: gh:DiamondLightSource/python-copier-template
+author_email: giles.knap@diamond.ac.uk
+author_name: Giles Knap
+description: Hands-free voice control for T3 Code, Chrome and GNOME on Linux
+distribution_name: dexter
+docker: false
+docs_type: README
+git_platform: github.com
+github_org: gilesknap-org
+package_name: dexter
+pypi: false
+repo_name: dexter
+strict_typing: true
+type_checker: pyright
