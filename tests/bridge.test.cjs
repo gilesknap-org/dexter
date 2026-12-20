@@ -57,7 +57,7 @@ function browser(label = "Send message") {
         },
       },
     },
-    location: { origin: "http://127.0.0.1:3773", href: "/thread/1" },
+    location: { origin: "http://127.0.0.1:3773", href: "http://127.0.0.1:3773/" },
     document: {
       title: "T3 Code",
       hasFocus: () => true,
@@ -81,15 +81,16 @@ test("draft pauses append and Send cannot be replayed", () => {
   b.run({ action: "send" });
   assert.equal(b.sent(), 1);
 });
-test("refuse edited and cross-thread drafts", () => {
+test("refuse a cross-thread send but accept a fresh explicit send after editing", () => {
   const b = browser();
   b.run({ action: "draft", text: "Test" });
   b.context.location.href = "/thread/2";
   b.run({ action: "send" });
-  b.context.location.href = "/thread/1";
+  assert.equal(b.sent(), 0);
+  b.context.location.href = "http://127.0.0.1:3773/";
   b.editor.value = "other";
   b.run({ action: "send" });
-  assert.equal(b.sent(), 0);
+  assert.equal(b.sent(), 1);
 });
 test("no dictation in an unrelated tab", () => {
   const b = browser();
@@ -176,9 +177,9 @@ test("unpunctuated draft waits for silence and submits once", async () => {
   assert.equal(badge, "2s");
   assert.equal(b.sent(), 0);
   await route({ action: "autoSend", token: "test" });
-  assert.equal(badge, "OK");
+  assert.equal(badge, "MAN");
   await route({ action: "autoSend", token: "test" });
-  assert.equal(badge, "OK");
+  assert.equal(badge, "MAN");
   assert.equal(b.sent(), 1);
 });
 
@@ -230,7 +231,8 @@ test("startup waits for the microphone and ignores stale connections", async () 
     badge = text;
   };
   chrome.action.setTitle = () => {};
-  chrome.runtime.connectNative = () => {
+  chrome.runtime.connectNative = (host) => {
+    assert.equal(host, "org.gilesknap.dexter");
     const connection = {
       disconnect() {},
       onMessage: {
@@ -257,7 +259,7 @@ test("startup waits for the microphone and ignores stale connections", async () 
   await connections[1].message({ action: "sleep" });
   assert.equal(badge, "ZZ");
   await connections[1].message({ action: "wake" });
-  assert.equal(badge, "ON");
+  assert.equal(badge, "MAN");
 });
 
 function busyBrowser() {
@@ -316,7 +318,7 @@ test("manual and automatic sends wait for normal submit exactly once", async () 
     await b.tick();
     await b.tick();
     assert.equal(b.sent(), 1);
-    assert.equal(b.badge(), "OK");
+    assert.equal(b.badge(), "MAN");
   }
 });
 test("deferred submission is cancelled when draft, focus or instructions change", async () => {
@@ -603,7 +605,6 @@ test("unchanged Tab or lost focus cannot authorize existing text", async () => {
     await b.route({ action: "tabKey", token: "test" });
     assert.notEqual(b.badge(), "2s");
     await b.route({ action: "autoSend", token: "test" });
-    b.run({ action: "send" });
     assert.equal(b.sent(), 0);
   }
 });
@@ -617,6 +618,11 @@ function menuBrowser(model = "GPT-5") {
       ? { getAttribute: () => model }
       : b.editor;
   b.editor.getAttribute = () => null;
+  const insert = document.execCommand;
+  document.execCommand = (...args) => {
+    insert(...args);
+    b.editor.selectionStart = b.editor.selectionEnd = b.editor.value.length;
+  };
   const menu = { open: false, selected: 0 };
   const rows = ["@router.py", "@tests/router.py"].map((name, index) => ({
     checkVisibility: () => true,
@@ -657,8 +663,9 @@ test("skill prefix follows the current model or requires an explicit override", 
     ["Unknown", ""],
   ]) {
     const b = menuBrowser(model);
-    b.run({ action: "skill", text: "pr-cycle" });
-    assert.equal(b.editor.value, expected && expected + "pr-cycle");
+    b.run({ action: "skill", text: "pr-super-cycle" });
+    assert.equal(b.editor.value, expected && expected + "pr-super-cycle");
+    if (expected) b.editor.blur();
     b.run({ action: "composer", text: "/plan" });
     assert.ok(b.editor.value.endsWith("/plan"));
   }
@@ -667,6 +674,7 @@ test("skill prefix follows the current model or requires an explicit override", 
 test("T3 suggestion controls use the active or numbered row without auto-send", async () => {
   for (const choose of [
     { action: "tabKey", token: "tab" },
+    { action: "draft", option: "highlighted", text: "Select." },
     { action: "draft", option: "2", text: "choose two" },
   ]) {
     const b = menuBrowser();
@@ -676,7 +684,7 @@ test("T3 suggestion controls use the active or numbered row without auto-send", 
     for (const option of ["next", "previous", "next"])
       await b.route({ action: "draft", option, text: option });
     assert.equal(b.menu.selected, 1);
-    if (choose.option) b.menu.selected = 0;
+    if (choose.option === "2") b.menu.selected = 0;
     await b.route(choose);
     assert.equal(b.editor.value, "Review @tests/router.py ");
     assert.notEqual(b.badge(), "2s");
@@ -689,10 +697,11 @@ test("T3 suggestion controls use the active or numbered row without auto-send", 
 
 test("no send while choosing, cancel keeps text and further dictation resumes sending", async () => {
   const b = menuBrowser();
+  await b.route({action: "draft", text: "Keep this draft here"});
   b.menu.open = true;
   await b.route({
     action: "draft",
-    text: "Keep this draft here",
+    text: "Unrelated speech",
     token: "old",
   });
   assert.notEqual(b.badge(), "2s");
@@ -1077,7 +1086,7 @@ test("failed routing holds the whole draft even after more dictation", async () 
     text: "Switch back",
     fallback: "Offline",
   });
-  assert.equal(b.badge(), "MAN");
+  assert.equal(b.badge(), "HLD");
   await b.route({ action: "draft", text: "Next sentence", token: "new" });
   await b.route({ action: "autoSend", token: "new" });
   assert.equal(b.editor.value, "Switch back Next sentence");
@@ -1163,7 +1172,7 @@ test("lost context blocks joining and any automatic send of remaining speech", a
     await b.route({ action: "draft", text: "Third", token: "next" });
     await b.route({ action: "autoSend", token: "next" });
     assert.equal(b.sent(), 0);
-    assert.equal(b.badge(), "MAN");
+    assert.equal(b.badge(), "HLD");
   }
 });
 
@@ -1185,7 +1194,7 @@ test("unusable sidebar degrades to manual dictation only on a verified composer"
       text: "Original",
     });
     assert.equal(b.editor.value, "Original");
-    assert.equal(b.badge(), "MAN");
+    assert.equal(b.badge(), "HLD");
     await assert.rejects(b.route({ action: "inspect", request: "ordinary" }));
   }
 });
@@ -1218,7 +1227,7 @@ test("failed routing inspections notify the host and hold fresh dictation", asyn
     await b.route({ action: "draft", text: "Fresh sentence", token: "unsafe" });
     await b.route({ action: "autoSend", token: "unsafe" });
     assert.equal(b.editor.value, "Fresh sentence");
-    assert.equal(b.badge(), "MAN");
+    assert.equal(b.badge(), "HLD");
     assert.equal(b.sent(), 0);
     assert.deepEqual(b.clicks, []);
   }
@@ -1267,7 +1276,737 @@ test("focus loss during a pending tab lookup abandons before any rows", async ()
     { request: "early", abandoned: true },
   ]);
 });
+test("picker shows individual rows, trusted clicks and verified selection", async()=>{
+ const b=sidebar(), c=b.context, buttons=[], requests=[];
+ function element(tag){
+   const n={style:{},setAttribute(){},attachShadow(){return element("root")},append(){},remove(){}};
+   if(tag==="button")buttons.push(n);
+   return n;
+ }
+ c.document.createElement=element;
+ c.document.body={append(){}};
+ c.chrome.runtime.sendMessage=async m=>{requests.push(m)};
+ await b.route({action:"inspect",request:"A"});
+ await b.route({action:"notice",request:"A",choices:"yes",options:JSON.stringify([["Speech","Dexter"]])});
+ assert.equal(buttons.length,2);
+ buttons[1].onclick({isTrusted:false});
+ assert.equal(requests.length,0);
+ buttons[1].onclick({isTrusted:true});
+ assert.equal(requests[0].picked,1);
+ c.onDecision(requests[0],{tab:{active:true},documentId:"d",frameId:0},()=>{});
+ assert.equal(b.messages.at(-1).picked,1);
+ await b.route({action:"inspect",request:"B",choice:"A"});
+ await b.route({action:"selectThread",request:"B",id:"two"});
+ assert.deepEqual(b.clicks,["two"]);
+});
+test("bare number uses the displayed picker only",async()=>{
+ const b=sidebar(), c=b.context;
+ const box={isConnected:true,remove(){this.isConnected=false}};
+ c.dexterNotice={box,request:"q",count:3,expires:Date.now()+30000,url:c.location.href};
+ await b.route({action:"draft",text:"Three.",pickerNumber:"3"});
+ assert.equal(b.messages.at(-1).picked,3);
+ assert.equal(b.messages.at(-1).request,"q");
+ assert.equal(b.editor.value,"");
+ await b.route({action:"cancel"});
+ await b.route({action:"draft",text:"Three.",pickerNumber:"3"});
+ assert.equal(b.editor.value,"Three.");
+});
+test("send feedback distinguishes blocked, queued and clicked",async()=>{
+ const b=busyBrowser(), notices=[];
+ b.editor.focus();
+ b.context.document.createElement=()=>({style:{},setAttribute(){},remove(){}});
+ b.context.document.body={append(el){notices.push(el.textContent)}};
+ await assert.rejects(b.route({action:"send"}),/No matching/);
+ assert.match(notices.at(-1),/Not sent/);
+ await b.route({action:"draft",text:"test"});
+ await b.route({action:"send"});
+ assert.match(notices.at(-1),/busy/);
+ b.setLabel("Send message");await b.tick();
+ assert.match(notices.at(-1),/Clicked Send/);
+ assert.equal(b.sent(),1);
+});
 
+test("select needs a highlighted suggestion and otherwise stays dictation outside the menu", async () => {
+  const b = menuBrowser();
+  const choice = { action: "draft", option: "highlighted", text: "Select" };
+  await b.route(choice);
+  assert.equal(b.editor.value, "Select");
+  b.menu.open = true;
+  b.menu.selected = -1;
+  assert.ok(b.run(choice).failure);
+  assert.equal(b.sent(), 0);
+});
+
+function warningBrowser() {
+  const b = busyBrowser();
+  const notices = [];
+  b.context.document.createElement = () => ({ style: {}, setAttribute() {}, remove() {} });
+  b.context.document.body = { append(el) { notices.push(el.textContent); } };
+  return { ...b, notices };
+}
+
+test("worker warnings leave pending choices alone and normal status stays quiet", async () => {
+  const b = warningBrowser();
+  await b.route({ action: "wake" });
+  await b.route({ action: "autoOn" });
+  assert.deepEqual(b.notices, []);
+  const picker = { box: { remove: () => assert.fail("picker dismissed") } };
+  b.context.dexterNotice = picker;
+  await b.route({ action: "blocked" });
+  assert.equal(b.context.dexterNotice, picker);
+  assert.deepEqual(b.notices, ["Shortcut blocked for safety"]);
+  await b.route({ action: "continuing", request: "gone" });
+  assert.match(b.notices.at(-1), /Original composer unavailable/);
+});
+
+test("page errors appear once and an invalid choice keeps the picker", async () => {
+  const b = warningBrowser();
+  const c = b.context;
+  const box = { isConnected: true, remove: () => assert.fail("removed") };
+  c.dexterNotice = { box, request: "q", count: 2, expires: Date.now()+30000, url: c.location.href };
+  await b.route({action:"draft", text:"Three", pickerNumber:"3"}).catch(c.reportFailure);
+  assert.deepEqual(b.notices, ["Choose a number shown in the list."]);
+  assert.equal(b.editor.value, "");
+  assert.equal(b.badge(), "?");
+});
+
+test("routing warnings explain held drafts without showing dictation", async () => {
+  const b = warningBrowser();
+  await b.route({ action: "draft", text: "private text", manual: "yes", fallback: "Routing unavailable." });
+  assert.match(b.notices[0], /Routing unavailable.*Draft held/);
+  assert.ok(!b.notices[0].includes("private text"));
+  assert.equal(b.sent(), 0);
+});
+
+test("browser diagnostics stay out of popups and protected tabs are skipped", async () => {
+  const b = warningBrowser();
+  await b.context.reportFailure(Error("private details"));
+  assert.match(b.notices[0], /active tab/);
+  assert.ok(!b.notices[0].includes("private"));
+  b.context.chrome.tabs.query = async () => [{ active: true, id: 1, url: "chrome://settings" }];
+  await b.route({ action: "blocked" });
+  assert.equal(b.notices.length, 1);
+  assert.equal(b.badge(), "BLK");
+});
+
+test("an unexpected manual hold interrupts automatic sending just once per draft", async () => {
+  const b = warningBrowser();
+  for (const text of ["First", "More"])
+    await b.route({ action: "draft", manual: "yes", automatic: "on", text });
+  assert.equal(b.notices.length, 1);
+  assert.match(b.notices[0], /possible command.*Draft held/);
+  assert.equal(b.editor.value, "First More");
+});
+
+test("suggestion mode blocks speech, model inspection, navigation and native keys", async () => {
+  const b = menuBrowser();
+  const c = b.context, messages = [], notices = [];
+  c.nativePort.postMessage = msg => messages.push(msg);
+  c.setTimeout = () => 0;
+  c.document.createElement = () => ({style:{}, setAttribute(){}, remove(){}});
+  c.document.body = {append(el){notices.push(el.textContent)}};
+  b.menu.open = true;
+  b.editor.value = "@router";
+  for (const command of [
+    {action:"draft", text:"ignore me", token:"old"},
+    {action:"inspect", routing:"yes", request:"model"},
+    {action:"inspect", request:"sidebar"},
+    {action:"nextTab"}, {action:"next"}, {action:"discard"},
+    {action:"keyChord", text:"key:LEFTCTRL+X"},
+    {action:"autoSend", token:"old"},
+  ]) await b.route(command);
+  assert.equal(b.editor.value, "@router");
+  assert.equal(b.menu.open, true);
+  assert.equal(b.sent(), 0);
+  assert.match(notices[0], /Suggestions open/);
+  assert.deepEqual(JSON.parse(JSON.stringify(messages)), [
+    {request:"model", choosing:true}, {request:"sidebar", choosing:true},
+  ]);
+  await b.route({action:"keyChord", text:"key:ESC"});
+  assert.equal(b.menu.open, false);
+  b.editor.value = "";
+  await b.route({action:"draft", text:"continue", token:"new"});
+  assert.equal(b.badge(),"2s");
+});
+
+test("bare positions respect loading, empty, disabled and missing rows", async () => {
+  const b = menuBrowser();
+  b.menu.open = true;
+  b.editor.value = "@router";
+  const drawer = b.context.document.querySelector('[data-composer-command-drawer="true"]');
+  const two = {action:"draft", pickerNumber:"2", text:"Two"};
+  drawer.getAttribute = () => "true";
+  assert.match(b.run(two).failure, /loading/);
+  drawer.getAttribute = () => null;
+  b.rows[1].disabled = true;
+  assert.ok(b.run(two).failure);
+  b.rows[1].disabled = false;
+  assert.ok(b.run({...two, option:"3"}).failure);
+  assert.equal(b.editor.value,"@router");
+  await b.route(two);
+  assert.equal(b.editor.value,"@tests/router.py ");
+  assert.equal(b.menu.open,false);
+});
+
+function filterBrowser(model) {
+  const b = menuBrowser(model);
+  const e = b.editor;
+  e.setSelectionRange = (start,end) => {
+    e.selectionStart = start;
+    e.selectionEnd = end;
+  };
+  b.context.document.execCommand = (_, __, value) => {
+    const start = e.selectionStart;
+    e.value = e.value.slice(0,start) + value + e.value.slice(e.selectionEnd);
+    e.setSelectionRange(start + value.length, start + value.length);
+  };
+  return b;
+}
+
+const filterSpeech = {action:"draft", text:"Filter speech", filterFile:"speech", filterSlug:"speech"};
+
+test("repeated queries and filter replace only the final owned query, even with zero results", async () => {
+  for (const [action, prefix, model] of [
+    ["composer","@"], ["composer","/"], ["skill","$","GPT-5"], ["skill","/","Claude"],
+  ]) {
+    const b = filterBrowser(model);
+    const before = "Previous @router and /plan";
+    const query = name => ({action, text:(action==="skill" ? "" : prefix) + name});
+    b.editor.value = before;
+    await b.route(query("router"));
+    b.menu.open = true;
+    b.rows.length = 0;
+    await b.route(query("other"));
+    assert.equal(b.editor.value, before+" "+prefix+"other");
+    await b.route(filterSpeech);
+    assert.equal(b.editor.value, before+" "+prefix+"speech");
+    assert.equal(b.menu.open,true);
+    assert.equal(b.sent(),0);
+  }
+});
+
+test("stale or unowned filters cannot edit composer text", () => {
+  for (const change of [
+    b => b.editor.selectionStart--,
+    b => b.editor.value += " ",
+    b => b.context.location.href += "/new",
+    b => b.context.navigation = {currentEntry:{key:"new"}},
+    b => b.editor.input(),
+    b => b.editor.blur(),
+    b => b.context.document.activeElement = null,
+    b => b.context.dexterQuery = null,
+    b => b.context.dexterQuery.editor = {},
+  ]) {
+    const b = filterBrowser();
+    b.run({action:"composer", text:"@router"});
+    b.menu.open = true;
+    assert.ok(b.run({action:"composer",text:"/plan"}).failure);
+    change(b);
+    const before = b.editor.value;
+    assert.ok(b.run(filterSpeech).failure);
+    assert.equal(b.editor.value,before);
+    assert.equal(b.menu.open,true);
+  }
+});
+
+test("rich text filtering changes only the trailing text node and rejects a replaced node", () => {
+  const b = menuBrowser();
+  const e = b.editor, c = b.context;
+  const prior = "Keep @router";
+  delete e.value;
+  e.matches = () => false;
+  e.innerText = prior;
+  const node = {
+    nodeType: 3, parentNode: e, parentElement: {closest: () => null}, data: "",
+    get length() { return this.data.length; },
+  };
+  e.nodeType = 1;
+  e.lastChild = node;
+  e.contains = n => n === node;
+  const selection = {
+    isCollapsed: true, anchorNode: node, anchorOffset: 0,
+    removeAllRanges() {}, addRange(range) { this.range = range; },
+  };
+  c.getSelection = () => selection;
+  c.document.createRange = () => ({
+    selectNodeContents(editor) { assert.equal(editor, e); }, collapse() {},
+    setStart(n, offset) { assert.equal(n, node); this.start = offset; },
+    setEnd(n, offset) { assert.equal(n, node); this.end = offset; },
+  });
+  c.document.execCommand = (_, __, value) => {
+    const range = selection.range;
+    node.data = node.data.slice(0,range.start ?? node.length) + value +
+      node.data.slice(range.end ?? node.length);
+    selection.anchorOffset = node.length;
+    e.innerText = prior + node.data;
+  };
+  b.run({action:"composer", text:"@router"});
+  b.menu.open = true;
+  assert.equal(b.run(filterSpeech).choosing,true);
+  assert.equal(e.innerText, prior+" @speech");
+  b.run({action:"cancel"});
+  assert.equal(node.data, "");
+  assert.equal(e.innerText, prior);
+  b.run({action:"composer", text:"@speech"});
+  b.menu.open = true;
+  selection.anchorNode = {...node};
+  assert.match(b.run({action:"composer", text:"@other"}).failure,/Query changed/);
+  assert.equal(e.innerText, prior+" @speech");
+});
+
+test("voice selection replaces ordinary speech, clears and restores exact draft on cancel", async () => {
+  for (const prefix of ["@", "/"]) {
+    for (const original of ["", "Keep @prior", "Keep @prior  ", "Keep @prior\n"]) {
+      const b = filterBrowser();
+      b.editor.value = original;
+      const base = original + (/\S$/.test(original) ? " " : "");
+      await b.route({action:"composer",text:prefix});
+      assert.equal(b.editor.value,base+prefix);
+      for (const term of ["router", "speech", "", "router"]) {
+        b.menu.open = term === "router";
+        await b.route({action:"draft",text:term || "Clear",filterFile:term,filterSlug:term,token:"never"});
+        await b.route({action:"autoSend",token:"never"});
+        assert.equal(b.editor.value,base+prefix+term);
+        assert.notEqual(b.badge(),"2s");
+      }
+      await b.route(prefix === "@" ? {action:"cancel"} : {action:"keyChord",text:"key:ESC"});
+      assert.equal(b.editor.value,original);
+      assert.equal(b.menu.open,false);
+      assert.equal(b.context.dexterQuery,null);
+      assert.equal(b.context.dexterDraft,null);
+      assert.equal(b.sent(),0);
+    }
+  }
+});
+
+test("owned query consumes an inspection locally even without a rendered drawer", async () => {
+  const b = filterBrowser(), messages = [];
+  b.context.nativePort.postMessage = m => messages.push(m);
+  await b.route({action:"draft",text:"Review",token:"old"});
+  await b.route({action:"composer",text:"@router"});
+  await b.route({action:"inspect",routing:"yes",request:"test",filterFile:"open-sidebar",filterSlug:"open-sidebar"});
+  assert.equal(b.editor.value,"Review @open-sidebar");
+  assert.deepEqual(JSON.parse(JSON.stringify(messages)),["send-cancelled",{request:"test",choosing:true}]);
+  await assert.rejects(b.route({action:"send"}),/Suggestions open/);
+  await b.route({action:"cancel"});
+  assert.equal(b.editor.value,"Review");
+  await b.route({action:"autoSend",token:"old"});
+  assert.equal(b.sent(),0);
+  await b.route({action:"send"});
+  assert.equal(b.sent(),1);
+});
+
+function editingBrowser() {
+  const b = warningBrowser();
+  b.editor.focus();
+  b.editor.select = () => {};
+  const insert = b.context.document.execCommand;
+  b.context.document.execCommand = (name, ...args) => {
+    if (name === "delete") b.editor.value = "";
+    else insert(name, ...args);
+  };
+  b.context.chrome.runtime.sendMessage = async message =>
+    b.context.onDecision(message, {tab:{id:1},documentId:"original",frameId:0}, () => {});
+  return b;
+}
+
+test("manual input cancels auto-send even after restoring identical text", async () => {
+  const b = editingBrowser();
+  b.setLabel("Send message");
+  await b.route({action:"draft",text:"Original",automatic:"on",token:"one"});
+  b.editor.value = "edited";
+  b.editor.input();
+  b.editor.value = "Original";
+  assert.equal(b.badge(),"HLD");
+  await b.route({action:"autoSend",token:"one"});
+  await b.route({action:"draft",text:"plus more",automatic:"on",token:"two"});
+  assert.equal(b.badge(),"HLD");
+  assert.equal(b.editor.value,"Original plus more");
+  await b.route({action:"autoSend",token:"two"});
+  assert.equal(b.sent(),0);
+  await b.route({action:"send"});
+  assert.equal(b.sent(),1);
+  b.editor.value = "";
+  await b.route({action:"draft",text:"A completely new message",token:"new"});
+  assert.equal(b.badge(),"2s");
+  await b.route({action:"autoSend",token:"new"});
+  assert.equal(b.sent(),2);
+});
+
+test("busy explicit send binds keyboard text, focus, entry and revision", async () => {
+  for (const change of ["none","edit","entry","blur","url","spaces"]) {
+    const b = editingBrowser();
+    b.editor.value = "Keyboard text";
+    await b.route({action:"send"});
+    assert.equal(b.badge(),"BSY");
+    if (change === "edit") {
+      b.editor.input();
+      assert.equal(b.badge(),"HLD");
+    }
+    if (change === "entry") b.context.navigation = {currentEntry:{key:"other"}};
+    if (change === "blur") b.context.document.activeElement = null;
+    if (change === "url") b.context.location.href += "another";
+    if (change === "spaces") b.editor.value += " ";
+    b.setLabel("Submit message");
+    await b.tick();
+    await b.tick();
+    assert.equal(b.sent(),Number(change === "none"));
+  }
+});
+
+test("explicit send rejects stale destination, empty, unfocused or ambiguous composer", async () => {
+  for (const change of ["empty","location","focus","duplicate","confirmation"]) {
+    const b = editingBrowser();
+    b.setLabel("Send message");
+    b.editor.value = change === "empty" ? "  " : "Typed";
+    if (change === "location") b.context.location.href += "other";
+    if (change === "focus") b.context.document.activeElement = null;
+    if (change === "duplicate") b.context.document.querySelectorAll = () => [{},{}];
+    if (change === "confirmation") b.context.dexterPrompt = {};
+    await assert.rejects(b.route({action:"send"}));
+    assert.equal(b.sent(),0);
+  }
+});
+
+test("edited text needs one fresh, document-bound discard confirmation", async () => {
+  for (const change of ["none","cancel","expiry","edit","thread","focus","other"]) {
+    const b = editingBrowser();
+    await b.route({action:"draft",text:"Original"});
+    b.editor.value = "Keep me";
+    b.editor.input();
+    await b.route({action:"discard"});
+    assert.equal(b.editor.value,"Keep me");
+    assert.equal(b.badge(),"CFM");
+    assert.match(b.notices.at(-1),/Confirm discard/);
+    if (change === "edit") b.editor.input();
+    if (change === "cancel") await b.route({action:"cancel"});
+    if (change === "expiry") await b.tick();
+    if (change === "thread") b.context.location.href += "new";
+    if (change === "focus") b.context.document.activeElement = null;
+    if (change === "other") await b.route({action:"hold"});
+    if (["thread","focus"].includes(change)) await assert.rejects(b.route({action:"confirmDiscard"}));
+    else await b.route({action:"confirmDiscard"});
+    assert.equal(b.editor.value,change === "none" ? "" : "Keep me");
+    b.editor.value = "Another draft";
+    await b.route({action:"confirmDiscard"});
+    assert.equal(b.editor.value,"Another draft");
+  }
+});
+
+test("a selected suggestion keeps a mixed draft manual", async () => {
+  const b = filterBrowser();
+  b.editor.value = "Typed";
+  await b.route({action:"composer",text:"@router"});
+  b.menu.open = true;
+  await b.route({action:"draft",option:"highlighted",text:"select"});
+  await b.route({action:"draft",text:"more",token:"new"});
+  assert.equal(b.badge(),"HLD");
+  await b.route({action:"autoSend",token:"new"});
+  assert.equal(b.sent(),0);
+});
+
+function proseMirrorBrowser(before) {
+  const b = menuBrowser();
+  const e = b.editor, c = b.context;
+  delete e.value;
+  e.matches = () => false;
+  e.nodeType = 1;
+  const p = {nodeType:1, parentNode:e, getAttribute:()=>null};
+  const br = {nodeName:"BR",nodeType:1,parentNode:p,
+    classList:{contains:name=>name==="ProseMirror-trailingBreak"}};
+  const priorMention = {nodeType:1,parentNode:p,getAttribute:()=>"false"};
+  const selection = {
+    isCollapsed:true, removeAllRanges(){}, addRange(range){this.range=range;},
+  };
+  c.getSelection = () => selection;
+  e.lastChild = p;
+  e.contains = n => n === p || p.childNodes.includes(n);
+  let suffix = "";
+  function render(placeholder, caret) {
+    const node = {nodeType:3, data:suffix, parentNode:p};
+    const marker = {nodeType:3, data:"\u200b", parentNode:p, previousSibling:node};
+    node.nextSibling = marker;
+    marker.nextSibling = placeholder ? br : null;
+    br.previousSibling = marker;
+    p.lastChild = placeholder ? br : marker;
+    p.childNodes = [priorMention,node,marker,...(placeholder ? [br] : [])];
+    e.innerText = before + suffix + marker.data + (placeholder ? "\n" : "");
+    selection.anchorNode = caret ? p : null;
+    selection.anchorOffset = 2;
+  }
+  render(!before.trim() || before.endsWith("\n"),true);
+  c.document.createRange = () => ({
+    selectNodeContents(){}, collapse(){},
+    setStart(n, offset) { assert.equal(n,p.childNodes[1]); this.start=offset; },
+    setEnd(n, offset) { assert.equal(n,p.childNodes[1]); this.end=offset; },
+  });
+  c.document.execCommand = (cmd, _, text) => {
+    const r = selection.range;
+    suffix = suffix.slice(0,r.start ?? suffix.length) + (cmd === "delete" ? "" : text) +
+      suffix.slice(r.end ?? suffix.length);
+    render(true,false);
+  };
+  return {...b, settle:()=>render(false,true), value:()=>before+suffix, p, selection};
+}
+
+test("ProseMirror empty, new line and inline searches survive delayed caret and node replacement", async () => {
+  for (const before of ["", "Review @prior\n", "Review @prior", "Review @prior  "]) {
+    for (const opener of ["@", "@router", "/", "/plan"]) {
+      const b = proseMirrorBrowser(before);
+      const prefix = opener[0], sep = /\S$/.test(before) ? " " : "";
+      await b.route({action:"composer",text:opener});
+      assert.equal(b.value(),before+sep+opener);
+      b.menu.open = true;
+      for (const term of opener.length === 1 ? ["router","speech"] : ["speech"]) {
+        b.settle();
+        await b.route({...filterSpeech,filterFile:term,filterSlug:term,text:term});
+        assert.equal(b.value(),before+sep+prefix+term);
+      }
+      b.settle();
+      await b.route({action:"cancel"});
+      assert.equal(b.value(),before);
+      assert.equal(b.menu.open,false);
+      assert.equal(b.sent(),0);
+    }
+  }
+});
+
+test("rich search never adopts a manual query, moved caret or protected mention", () => {
+  for (const invalidate of [
+    b => b.editor.beforeinput(),
+    b => b.editor.input(),
+    b => b.editor.blur(),
+    b => b.selection.anchorOffset = 1,
+    b => b.p.getAttribute = () => "false",
+    b => b.context.location.href += "changed",
+    b => b.context.dexterQuery = null,
+  ]) {
+    const b = proseMirrorBrowser("Keep @prior\n");
+    b.run({action:"composer",text:"@router"});
+    b.settle();
+    b.menu.open = true;
+    invalidate(b);
+    assert.ok(b.run(filterSpeech).failure);
+    b.run({action:"cancel"});
+    assert.equal(b.value(),"Keep @prior\n@router");
+  }
+});
+
+test("Cancel handles only one of confirmation, picker, help, hints and draft", async () => {
+  const b = editingBrowser(), c = b.context;
+  await b.route({action:"draft",text:"Keep me"});
+  const help = {open:true,close(){this.open=false;}};
+  c.dexterHelp = {dialog:help};
+  c.dexterNotice = {request:"list",box:{remove(){}}};
+  c.dexterHints = {url:c.location.href,time:Date.now()};
+  await b.route({action:"cancel"});
+  assert.equal(c.dexterNotice,null);
+  assert.ok(help.open);
+  await b.route({action:"cancel"});
+  assert.ok(!help.open && c.dexterHints);
+  c.document.activeElement = {matches:()=>false};
+  assert.equal(b.run({action:"cancel"}),"!");
+  assert.equal(b.editor.value,"Keep me");
+  b.editor.focus();
+  await b.route({action:"cancel"});
+  assert.equal(b.editor.value,"");
+  const prompt = promptBrowser();
+  await prompt.route({action:"draft",text:"Keep me"});
+  await prompt.show();
+  await prompt.route({action:"cancel"});
+  assert.equal(prompt.messages.at(-1),"dismiss:abc");
+  assert.equal(prompt.editor.value,"Keep me");
+});
+
+test("idle Cancel is quiet and stale destinations or focus never discard", async () => {
+  const b = editingBrowser();
+  await b.route({action:"cancel"});
+  await b.route({action:"draft",text:"Original"});
+  b.context.document.activeElement = null;
+  await b.route({action:"cancel"});
+  b.editor.focus();
+  b.context.location.href += "other";
+  await b.route({action:"cancel"});
+  b.context.location.origin = "https://example.org";
+  b.run({action:"cancel"});
+  assert.equal(b.editor.value,"Original");
+  assert.deepEqual(b.notices,[]);
+});
+
+test("Cancel discards a voice draft after file selection and asks before deleting mixed content", async () => {
+  for (const typed of ["","Review"]) {
+    const b = filterBrowser();
+    b.editor.value = typed;
+    b.editor.select = () => b.editor.setSelectionRange(0,b.editor.value.length);
+    const insert = b.context.document.execCommand;
+    b.context.document.execCommand = (cmd,ui,value) => insert(cmd,ui,cmd==="delete" ? "" : value);
+    await b.route({action:"composer",text:"@router"});
+    b.menu.open = true;
+    await b.route({action:"draft",option:"highlighted",text:"Select"});
+    const accepted = b.editor.value;
+    assert.match(accepted,/@router.py/);
+    await b.route({action:"cancel"});
+    if (typed) {
+      assert.equal(b.badge(),"CFM");
+      await b.route({action:"cancel"});
+      assert.equal(b.editor.value,accepted);
+      await b.route({action:"cancel"});
+      await b.route({action:"confirmDiscard"});
+    }
+    assert.equal(b.editor.value,"");
+  }
+});
+
+test("Wait keeps the draft and Cancel discards it, both stop queued and automatic sends", async () => {
+  for (const action of ["hold","cancel"]) for (const busy of [false,true]) {
+    const b = editingBrowser();
+    await b.route({action:"draft",text:"Message",token:"old"});
+    if (busy) await b.route({action:"autoSend",token:"old"});
+    await b.route({action});
+    b.setLabel("Send message");
+    await b.tick();
+    await b.route({action:"autoSend",token:"old"});
+    assert.equal(b.sent(),0);
+    assert.equal(b.editor.value,action==="hold" ? "Message" : "");
+  }
+});
+
+test("manual and automatic holds give one explanatory toast per draft without moving focus", async () => {
+  for (const automatic of ["on","off"]) {
+    const b = editingBrowser();
+    for (const text of ["first","second"])
+      await b.route({action:"draft",text,automatic,manual:"yes",fallback:"Routing unavailable."});
+    assert.equal(b.notices.length,1);
+    assert.match(b.notices[0], /Routing unavailable.*Say “Send it” to send/);
+    assert.match(b.notices[0],automatic==="on" ? /Auto-send stays on/ : /Manual sending is on/);
+    assert.equal(b.badge(),"HLD");
+    assert.equal(b.context.document.activeElement,b.editor);
+  }
+});
+
+test("manual Tab completion shows a hold toast after acceptance only", async () => {
+  const b = completionBrowser(({editor})=>{editor.value += " completion";});
+  b.editor.value = "Typed";
+  const notices = [];
+  b.context.document.createElement = () => ({style:{},setAttribute(){},remove(){}});
+  b.context.document.body = {append(el){notices.push(el.textContent);}};
+  const timeout = b.context.setTimeout;
+  b.context.setTimeout = (fn,ms) => ms===5500 ? 0 : timeout(fn,ms);
+  await b.route({action:"tabKey",automatic:"off"});
+  assert.equal(b.badge(),"HLD");
+  assert.match(notices[0],/Keyboard edits.*Say “Send it” to send.*Manual sending/);
+  await b.route({action:"draft",text:"more"});
+  assert.equal(notices.length,1);
+  assert.equal(b.context.document.activeElement,b.editor);
+});
+
+function sentenceBrowser() {
+  const b = editingBrowser();
+  const messages = [];
+  b.context.connection = {postMessage:m=>messages.push(m)};
+  vm.runInContext("port=connection", b.context);
+  b.setLabel("Send message");
+  const dictate = (token, text="I agree with that.") => b.route({
+    action:"draft",text,token,automatic:"on",sentence:"yes",
+  });
+  const approve = token => b.route({action:"autoSend",token,checked:"yes"});
+  return {...b,messages,dictate,approve};
+}
+
+test("Qwen requires the checked silence event, uses only opaque context IDs and sends once", async () => {
+  const b = sentenceBrowser();
+  await b.dictate("a","I was thinking that.");
+  assert.equal(b.badge(),"2s");
+  await b.route({action:"autoSend",token:"a"});
+  assert.equal(b.sent(),0);
+  await b.route({action:"sentenceWait",token:"a",reason:"unfinished"});
+  assert.equal(b.badge(),"AUT");
+  await b.approve("a");
+  await b.dictate("b","We should do it.");
+  assert.deepEqual(JSON.parse(JSON.stringify(b.messages)), [
+    {sentence:"a",prior:""}, {sentence:"b",prior:"a"},
+  ]);
+  await b.approve("a");
+  assert.equal(b.sent(),0);
+  await b.approve("b");
+  await b.approve("b");
+  assert.equal(b.sent(),1);
+  assert.equal(b.badge(),"AUT");
+});
+
+test("routed plain questions can be checked and routed failures remain held", async () => {
+  for (const fallback of [undefined,"Routing unavailable."]) {
+    const b = sidebar();
+    const job = {routing:"yes",request:"q"};
+    await b.route({...job,action:"inspect",automatic:"on"});
+    await b.route({...job,action:"draft",text:"What do you think of this?",sentence:"yes",token:"a",fallback});
+    assert.equal(b.badge(),fallback ? "HLD" : "2s");
+    assert.equal(b.messages.some(m=>m.sentence==="a"),!fallback);
+  }
+});
+
+test("Qwen replies cannot send after interruption, focus loss, edits, timeout or mode change", async () => {
+  for (const stop of [
+    b=>b.route({action:"hold"}), b=>b.route({action:"speech"}),
+    b=>b.route({action:"cancel"}), b=>b.route({action:"autoOff"}),
+    b=>b.route({action:"sleep"}), b=>b.context.interrupt(),
+    b=>b.editor.input(), b=>b.editor.blur(),
+    b=>b.route({action:"sentenceWait",token:"a",reason:"unavailable"}),
+  ]) {
+    const b = sentenceBrowser();
+    await b.dictate("a");
+    await stop(b);
+    await b.approve("a");
+    assert.equal(b.sent(),0);
+  }
+});
+
+test("busy checked sends respect new speech, keyboard edits and blur before retry", async () => {
+  for (const stop of [b=>b.editor.input(), b=>b.editor.blur(), b=>b.route({action:"speech"})]) {
+    const b = sentenceBrowser();
+    b.setLabel("Queue message");
+    await b.dictate("a");
+    await b.approve("a");
+    assert.equal(b.badge(),"BSY");
+    await stop(b);
+    b.setLabel("Send message");
+    await b.tick();
+    assert.equal(b.sent(),0);
+  }
+});
+
+test("mixed drafts never ask for Qwen approval, explicit send restores global mode",async()=>{
+  for (const automatic of ["on","off"]) {
+    const b = sentenceBrowser();
+    b.editor.value = "Keyboard";
+    await b.route({action:"draft",text:"More",token:"test",sentence:"yes",automatic});
+    assert.equal(b.badge(),"HLD");
+    assert.equal(b.messages.length,0);
+    await b.route({action:"send"});
+    assert.equal(b.sent(),1);
+    assert.equal(b.badge(),automatic==="on" ? "AUT" : "MAN");
+  }
+});
+
+test("temporary badge timeout restores mode and cannot overwrite a newer state",async()=>{
+  const b = sentenceBrowser();
+  await b.route({action:"autoOn"});
+  await b.route({action:"blocked"});
+  await b.tick();
+  assert.equal(b.badge(),"AUT");
+  await b.route({action:"blocked"});
+  await b.route({action:"sleep"});
+  await b.tick();
+  assert.equal(b.badge(),"ZZ");
+  await b.route({action:"wake",automatic:"off"});
+  assert.equal(b.badge(),"MAN");
+  await b.route({action:"blocked"});
+  await b.dictate("a");
+  await b.tick();
+  assert.equal(b.badge(),"2s");
+  await b.route({action:"speech"});
+  assert.equal(b.badge(),"AUT");
+});
 test("Tab, menu choices and keyboard edits preserve a manual hold", async () => {
   for (const step of ["tab", "menu", "edit"]) {
     const b = step === "menu" ? menuBrowser() : completionBrowser(({ editor }) => {
@@ -1313,7 +2052,7 @@ test("an interrupted mention render keeps the hold without authorizing send", as
   await b.route({ action: "draft", option: "2", text: "choose two" });
   b.context.dexterTab.cancel();
   b.editor.value = "Review @tests/router.py ";
-  assert.ok(b.run({ action: "send" }).failure);
+  assert.ok(b.run({ action: "autoSend", token: "stale" }).failure);
   await b.route({ action: "draft", text: "carefully", token: "more" });
   assert.match(b.editor.value, /carefully$/);
   assert.notEqual(b.badge(), "2s");
@@ -1344,7 +2083,7 @@ test("palette dictation preserves the draft and never schedules a send", async (
   };
   await b.route({ action: "draft", text: "issues", token: "search" });
   assert.equal(field.value, "Open issues");
-  assert.equal(b.badge(), "ON");
+  assert.equal(b.badge(), "MAN");
   doc.querySelector = query;
   for (const action of ["send", "discard", "autoSend"])
     assert.match(b.run({ action }).failure, /composer/);
@@ -1548,7 +2287,9 @@ test("Cancel clears only the unchanged Dexter draft and stops auto-send", async 
   assert.equal(b.editor.value, "");
   assert.equal(b.context.dexterDraft, null);
   b.editor.value = "Manual edit";
-  await assert.rejects(b.route({ action: "cancel" }), /No matching/);
+  await b.route({ action: "cancel" });
+  assert.equal(b.badge(), "CFM");
+  assert.equal(b.editor.value, "Manual edit");
   assert.equal(deleted, 1);
 });
 
@@ -1576,4 +2317,88 @@ test("routing feedback interrupts sending without a sidebar inspection", async (
   await b.route({ action: "autoSend", token: "old" });
   assert.equal(b.sent(), 0);
   assert.equal(b.editor.value, "Keep me");
+});
+
+test("Tab cannot bypass a missing or negative Qwen verdict", async () => {
+  for (const reason of ["unfinished", "unavailable"]) {
+    const b = completionBrowser(({ editor }) => {
+      editor.value += " we should do it.";
+    });
+    const post = b.context.nativePort.postMessage;
+    b.context.nativePort.postMessage = msg => {
+      if (msg.sentence !== "a") post(msg);
+    };
+    await b.route({
+      action: "draft", text: "I was thinking that", token: "a",
+      automatic: "on", sentence: "yes",
+    });
+    assert.equal(b.badge(), "2s");
+    await b.route({ action: "sentenceWait", token: "a", reason });
+    await b.route({ action: "tabKey", token: "tab" });
+    assert.equal(await b.context.dexterTab.done, true);
+    assert.equal(b.badge(), "HLD");
+    await b.route({ action: "autoSend", token: "tab" });
+    assert.equal(b.sent(), 0);
+    await b.route({ action: "send" });
+    assert.equal(b.sent(), 1);
+  }
+});
+
+test("a menu pick or cancellation cannot clear a pending sentence check", async () => {
+  for (const prefix of ["@", "/"]) {
+    for (const cancel of [false, true]) {
+      const b = filterBrowser();
+      const messages = [];
+      b.context.nativePort.postMessage = msg => {
+        if (msg === "\t") {
+          b.editor.keydown({ key: "Tab", isTrusted: true, defaultPrevented: true });
+          b.editor.value += " and";
+        } else messages.push(msg);
+      };
+      await b.route({
+        action: "draft", text: "Please look at", token: "a",
+        automatic: "on", sentence: "yes",
+      });
+      await b.route({ action: "sentenceWait", token: "a", reason: "unfinished" });
+      await b.route({ action: "composer", text: prefix });
+      b.menu.open = true;
+      await b.route(filterSpeech);
+      assert.equal(b.editor.value, "Please look at " + prefix + "speech");
+      b.rows[1].click = () => {
+        b.menu.open = false;
+        b.editor.value += ".py ";
+      };
+      await b.route(cancel ? { action: "cancel" } :
+        { action: "draft", option: "2", text: "choose two" });
+      assert.equal(b.editor.value, cancel ? "Please look at" : "Please look at " + prefix + "speech.py ");
+      await b.route({ action: "tabKey", token: "tab" });
+      assert.equal(await b.context.dexterTab.done, true);
+      assert.equal(b.badge(), "HLD");
+      assert.equal(b.context.dexterDraft.sentenceId, "a");
+      assert.equal(b.context.dexterDraft.token, undefined);
+      await b.route({ action: "autoSend", token: "tab" });
+      assert.equal(b.sent(), 0);
+    }
+  }
+});
+
+test("dictation after a file pick resumes the previous Qwen context without its token", async () => {
+  const b = menuBrowser();
+  const messages = [];
+  b.context.nativePort.postMessage = msg => messages.push(msg);
+  const dictate = (token, text) => b.route({
+    action: "draft", text, token, automatic: "on", sentence: "yes",
+  });
+  await dictate("first", "Please look at");
+  await b.route({ action: "sentenceWait", token: "first", reason: "unfinished" });
+  await b.route({ action: "composer", text: "@router" });
+  b.menu.open = true;
+  await b.route({ action: "draft", option: "2", text: "choose two" });
+  assert.match(b.editor.value, /@tests\/router\.py/);
+  assert.equal(b.context.dexterDraft.token, undefined);
+  await dictate("second", "and review the changes.");
+  assert.equal(messages.at(-1).prior, "first");
+  assert.equal(messages.at(-1).sentence, "second");
+  await b.route({ action: "autoSend", token: "first", checked: "yes" });
+  assert.equal(b.sent(), 0);
 });

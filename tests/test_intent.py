@@ -8,7 +8,7 @@ import pytest
 
 from dexter.intent import T3Resolver, corrections, eligible
 from dexter.navigation import Bridge, Navigator, Row
-from dexter.router import Router, complete
+from dexter.router import Router
 from dexter.speech import SilenceGate
 
 ROWS = [
@@ -255,9 +255,12 @@ def test_observe_manual_navigation_before_inference():
         "Move the blocking operation to a separate thread",
     ],
 )
-def test_discussion_is_manual_even_with_action_words(text: str):
+def test_discussion_and_ambiguous_requests(text: str):
     router = Router(awake=True, hybrid=True, automatic=True)
-    assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+    if text.startswith(("I want to see", "Show the details", "Restore my", "Go back")):
+        assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+    else:
+        assert (router.route(text) or {}).get("token")
 
 
 @pytest.mark.parametrize(
@@ -315,7 +318,8 @@ def test_programming_objects_are_not_targets(text: str):
     assert (
         action
         and action["action"] == "draft"
-        and bool(action.get("token")) == complete(text)
+        and action.get("token")
+        and action.get("sentence") == "yes"
     )
 
 

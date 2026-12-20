@@ -11,13 +11,14 @@ Use Linux with PipeWire, uv, Chrome, Vimium and write access to /dev/uinput.
 Run these commands from the checkout.
 
 ```sh
-uv sync
+uv sync --locked
 uv run dexter download
 uv run dexter install
 ```
 
 Download fetches checksum-pinned Parakeet and Silero models into
-~/.cache/dexter. Install registers a Chrome native host for the checkout path.
+~/.cache/dexter. Install registers the `org.gilesknap.dexter` Chrome native
+host for the checkout path. Repeat the install step if you move the checkout.
 In chrome://extensions enable Developer mode and Load unpacked, select the
 chrome directory, then pin Dexter. The extension requests HTTP and HTTPS page
 access to support scrolling and Vimium. The T3 integration currently targets
@@ -30,7 +31,7 @@ version. The toolbar icon alone only restarts the Python listener.
 
 Click the extension once to start. The `...` badge means the model is loading.
 Wait for ZZ before speaking. Clicking again turns the microphone off.
-ZZ waits for “Hey Dexter” or “Dexter” alone. ON accepts speech,
+ZZ waits for “Hey Dexter” or “Dexter” alone. MAN and AUT accept speech,
 and ? indicates a problem (hover for details). You can also say “Hey Dexter, scroll up” in one breath. Pause after each command. A custom wake phrase disables the single-word fallback.
 “Dexter, go to sleep” suspends routing. Click again to release the microphone.
 While asleep, speech is still transcribed locally to detect the wake phrase.
@@ -41,6 +42,8 @@ The CPU runs both models. No model service or API key is needed.
 - Say “Tab”, “press Tab” or “hit Tab” by itself to press the Tab key once.
   In the focused T3 composer this accepts an available completion. Say “send it”
   to submit it, or with auto send enabled, pause for two seconds. If Tab
+  changes a draft awaiting Qwen approval, Dexter holds the result for
+  review. Say “send it” to submit that draft. If Tab
   moves focus or leaves the text unchanged, it starts no countdown.
   “Next tab” still switches browser tabs.
 - Say “show links”, then “click Delta Foxtrot” for DF within 15 seconds.
@@ -62,13 +65,13 @@ The CPU runs both models. No model service or API key is needed.
 - Otherwise, speech appends to the T3 composer, including text you typed yourself.
   Send and discard then apply to the entire combined prompt.
   Wait until the text appears, review it, then say “send it” by itself.
-  “Hit enter”, “press enter”, “send prompt” and “send the prompt” also work
-  as separate utterances. These only send a Dexter draft in T3. They never
-  press Enter in other applications. Say **“Cancel”**, “cancel draft”, “clear draft” or “discard draft”
-  to clear the unchanged Dexter draft. “Cancel” dismisses an active shortcut
-  confirmation or link hints first. Say “cancel send” to keep the text.
-  Send requires a matching
-  unchanged draft in the same page. There is no automatic approval action.
+  “Send now”, “hit enter”, “press enter”, “send prompt” and “send the prompt” also work
+  as separate utterances. Explicit send uses the current nonempty, focused
+  T3 draft. Editing cancels pending sends. Say “Discard draft”,
+  “Clear draft” or “Cancel draft” to clear it.
+  For keyboard edits, say “Confirm discard” within ten seconds or “Cancel”
+  to keep them. “Cancel” dismisses the current interaction first. Otherwise
+  it acts like “Discard draft”. “Wait” always keeps the draft.
 
 ### T3 composer suggestions
 
@@ -79,22 +82,29 @@ and lets T3 search the workspace and rank matches.
 | --- | --- |
 | “At file router” | `@router` |
 | “At file src forward slash test underscore router dot pie” | `@src/test_router.py` |
-| “Skill PR cycle” | `$pr-cycle` for Codex or `/pr-cycle` for Claude |
-| “Dollar skill PR cycle” or “slash skill PR cycle” | `$pr-cycle` or `/pr-cycle` regardless of model |
+| “Skill PR super cycle” | `$pr-super-cycle` for Codex or `/pr-super-cycle` for Claude |
+| “Dollar skill PR super cycle” or “slash skill PR super cycle” | `$pr-super-cycle` or `/pr-super-cycle` regardless of model |
 | “Slash plan” | `/plan` |
 
 “Dot py” also works. Dexter infers the provider from the composer model label.
 Use an explicit prefix if Dexter cannot identify the model.
 
+“At file” and “Slash” open suggestions without a search term. Say “router
+dot pie” or “Filter router dot pie” to replace a file query. Say “Clear”
+to keep the prefix and remove the filter. These commands still work when
+there are no matches. Use “Filter clear” to search for the word “clear”.
 With suggestions open and the composer focused, say “next” or “previous”
-(with or without “option”), then “hit Tab” to accept the highlighted match.
-“Choose two” selects the second result directly. “Cancel” closes the menu
-and leaves the query in place. Outside the menu, “next”, “previous” and
-“choose two” are ordinary dictation. “Next thread” still switches threads.
+(or “down” or “up”), then “choose” or “hit Tab” to accept the highlighted match.
+“Two” or “Choose two” selects the second result directly. “Cancel” closes the menu.
+For a voice search it also restores the draft from before the search.
+Outside the menu, “next”, “previous” and “choose two” insert text without
+starting an automatic send. Say “send it” to submit. “Next thread” still switches threads.
 
 Opening, navigating and selecting suggestions never starts a send countdown.
 Say “send it” to submit the resulting draft, or continue dictating after the
-menu closes to resume the usual automatic sending rules.
+menu closes to resume the usual automatic sending rules. When a voice
+search ends, the next completion check can use earlier spoken context.
+Picking a suggestion or cancelling a search never restores a pending send.
 
 ### Toolbar badges
 
@@ -104,15 +114,19 @@ Hover over the Dexter icon for the full status.
 | --- | --- |
 | `...` | Starting the microphone and model |
 | `ZZ` | Waiting for the wake phrase |
-| `ON` | Listening with manual sending |
+| `MAN` | Listening with manual sending |
 | `AUT` | Listening with automatic sending |
 | `2s` | Waiting for two seconds of silence before sending |
 | `CFM` | Say Confirm or Cancel within ten seconds |
 | `BLK` | Shortcut blocked for safety |
 | `BSY` | Waiting for T3 to finish |
-| `OK` | Clicked Send in T3 |
+| `HLD` | Review this draft and say “Send it”. Global mode is unchanged. |
 | `TAB` | Switch to a supported web page |
-| `?` | Hover for the error message |
+| `?` | Hover within 5.5 seconds for the error message |
+| `SAY` | Say “Send it” or “Send prompt” |
+| `PCK` | Say a number or click a thread within 30 seconds |
+| `…` | Continuing dictation. Say “Wait” to cancel. |
+| `T3` | See the answer in T3 |
 | `OFF` | Listener disconnected |
 
 ### Spoken keyboard
@@ -168,28 +182,33 @@ commands leave the draft alone. Chrome internal pages cannot display the panel.
 
 ### Conversational sending (experimental)
 
-After waking Dexter, say “Enable auto send” or “Enable automatic sending”. A dictated segment of at
-least four words can trigger a `2s` badge even without final punctuation.
-The short reply “Yes, do that” also qualifies.
-Dexter checks for common unfinished endings, then waits for two seconds of
-quiet audio after transcription. Speech detection cancels the pending send.
+After waking Dexter, say “Enable auto send”, “Enable automatic sending”,
+“Enable auto mode” or “Set auto mode”. With Qwen intent routing enabled, Dexter checks
+ordinary voice dictation with the local model during the two-second silence
+window. The model receives up to 800 characters of recent speech from the
+same verified draft. A trailing comma or ellipsis keeps the draft open.
+A missing, late or invalid verdict cannot authorize a send. Without Qwen,
+Dexter uses the Python length and unfinished-ending rules.
+
 Say “wait” to keep the draft, continue speaking to extend it, or say “send it”
 to submit explicitly. “Disable auto send” or “Disable automatic sending” returns to manual.
 The Chrome listener remembers your choice across sleep and restarts in
 ~/.config/dexter/automatic-sending. `AUT` indicates automatic sending is on.
-Changing tabs or windows cancels a pending send. Only an unchanged Dexter draft
-with a normal Send or Submit message action can be sent. When T3 offers
+Changing tabs or windows cancels a pending send. Automatic sending requires
+an unchanged Dexter draft and a normal Send or Submit message action. When T3 offers
 Queue or Steer, Dexter shows **BSY** and checks the original tab once a
 second. Both “Send it” and automatic submission wait for the ordinary submit
 button. Keep the same thread and tab focused. Dexter never clicks Queue or
-Steer. **OK** means the button was clicked, not that the agent acknowledged it.
+Steer. After clicking Send, Dexter immediately returns to **AUT** or **MAN**.
+The toast confirms the click. Check T3 for acknowledgement. Temporary badges
+show the global mode in their tooltip.
 
 Say **“Wait”** or **“Cancel send”** to keep the draft without submitting it.
 New speech, draft edits, navigation, losing focus and stopping Dexter cancel
 a deferred send. A newly dictated continuation can start a fresh automatic
 countdown. The wait is in memory and does not survive a restart.
 
-This is a local punctuation and silence heuristic. A long pause may submit
+Completion detection is experimental. A long pause may submit
 an unfinished thought. Short fragments and trailing connectors can leave a draft unsent.
 Use manual sending when premature submission would matter.
 
@@ -274,7 +293,9 @@ shortcut prompt clears the displayed thread choices.
 
 Read the answer in T3. For duplicates, partial names, spelling matches, tied ages and model
 suggestions, say “choose thread one” through “choose thread five” within
-30 seconds. Repeat with a more specific name if the right choice is missing.
+30 seconds. You can also say the number alone or click the corresponding
+row in the picker. Weak spelling matches always need confirmation, even if
+only one result appears. Repeat with a more specific name if the right choice is missing.
 Only a unique exact name, history destination, unique recent result or
 explicit choice can directly select a row. Ordinary coding requests such
 as “implement a thread switcher” remain dictation. Use the forms above.
@@ -395,14 +416,10 @@ want remote classification to stay off after removing the ports.
   nomination needs confirmation. Panel toggles require the word “toggle”.
   The classifier can dismiss voice help only when it is open. It cannot
   send, discard, approve, change settings or issue shortcuts.
-- With automatic sending enabled, Python can still arm clear, complete
-  dictation such as “Add a button to show thread details” or “Go back to
-  the previous implementation of the cache”. These are wording heuristics.
-  A coding prompt mentioning UI controls may need a manual send, and an
-  unfamiliar control can still be mistaken for ordinary dictation. Model-routed
-  drafts and uncertain control phrases stay manual, including after more
-  dictation is appended. Look for the MAN badge. Review the whole draft
-  and say “Send it” or “Discard draft”.
+- Automatic sending checks ordinary voice drafts, including conversational
+  questions with no eligible UI action. Ambiguous controls, routing failures
+  and keyboard edits hold the draft for review. Look for `HLD` and the
+  reason in the popup. Say “Send it” or “Discard draft”.
 - If you continue speaking while classification is pending, Dexter ignores
   the model reply. The native host keeps the first sentence in memory and
   joins it with your next dictated sentence in order as one manual draft.
@@ -460,6 +477,11 @@ The runner enables automatic sending and counts tokens issued for controls
 and dictation separately. It never sends anything. Help is open for dismissal
 cases. The first nine sets informed development. The continuation set was
 reserved for this revision. Use new examples for future blind tests.
+
+Run `uv run --locked python evaluation/sentence.py 8091` against a local Qwen server to
+compare completion decisions with the Python heuristic. The synthetic
+examples exercise the required phrases, development set and held-out set.
+This measures verdicts, including false approvals, without submitting drafts.
 
 ## Target session
 

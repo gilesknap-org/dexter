@@ -19,7 +19,7 @@ from . import __version__
 from .intent import T3Resolver, corrections
 from .keys import KEY_NAMES, Shortcuts, press_chord
 from .navigation import Bridge
-from .router import Router
+from .router import Router, routed_question, selection_terms, sentence_candidate
 
 CONFIG = Path.home() / ".config/dexter"
 HOST = "org.gilesknap.dexter"
@@ -45,7 +45,10 @@ def install() -> None:
 
 
 def keyboard(
-    busy: Event, shortcuts: Shortcuts | None = None, bridge: Bridge | None = None
+    busy: Event,
+    shortcuts: Shortcuts | None = None,
+    bridge: Bridge | None = None,
+    gate: Any = None,
 ) -> None:
     """Accept short Vimium hints and explicit control keys from the extension."""
     import re
@@ -67,6 +70,12 @@ def keyboard(
                 if size > 262144:
                     return
                 hint = json.loads(sys.stdin.buffer.read(size))
+                if isinstance(hint, dict) and "sentence" in hint:
+                    data = cast(dict[str, object], hint)
+                    token, prior = data["sentence"], data.get("prior", "")
+                    if gate and isinstance(token, str) and isinstance(prior, str):
+                        gate.check(token, prior)
+                    continue
                 if isinstance(hint, dict) and bridge:
                     bridge.receive(cast(dict[str, Any], hint))
                     continue
@@ -183,9 +192,13 @@ def main(args: Sequence[str] | None = None) -> None:
     gate = None
 
     def reply(message: dict[str, str]) -> None:
-        if gate and message.get("routing") and not gate.resolved(message):
-            return
-        emit(message)
+        if gate and message.get("routing"):
+            if router.hybrid and router.automatic and routed_question(message):
+                sentence_candidate(message)
+            if not gate.resolved(message):
+                return
+        if message["action"] != "menuConsumed":
+            emit(message)
 
     resolver = (
         T3Resolver(
@@ -202,19 +215,22 @@ def main(args: Sequence[str] | None = None) -> None:
             gate.abandon(request)
 
     bridge = Bridge(port(model), reply, resolver, abandon)
+    if options.mode != "simulate":
+        from .speech import SilenceGate
+
+        gate = SilenceGate(busy, port(routing) if router.hybrid else 0)
     if native:
         router.automatic = preference.exists()
         router.shortcuts.chime = (CONFIG / "shortcut-chime").is_file()
         Thread(
-            target=keyboard, args=(busy, router.shortcuts, bridge), daemon=True
+            target=keyboard, args=(busy, router.shortcuts, bridge, gate), daemon=True
         ).start()
         status("starting")
     if options.mode == "simulate":
         lines = sys.stdin
     else:
-        from .speech import SilenceGate, listen
+        from .speech import listen
 
-        gate = SilenceGate(busy)
         lines = listen(
             gate,
             emit if native else None,
@@ -232,6 +248,12 @@ def main(args: Sequence[str] | None = None) -> None:
                 original = action["text"] if action.get("intent") == "route" else ""
                 if action["action"] == "inspect":
                     action = bridge.start(action)
+                # Attach the deterministic alternative after Bridge.start strips
+                # the transcript. Model replies never carry these fields.
+                if action["action"] in {"inspect", "draft"} and not (
+                    action.get("joined") or action.get("option")
+                ):
+                    action.update(selection_terms(line))
                 if action["action"] == "autoOn":
                     preference.touch()
                 elif action["action"] == "autoOff":
@@ -243,6 +265,7 @@ def main(args: Sequence[str] | None = None) -> None:
                         action.get("token", ""),
                         action["request"] if original else "",
                         original,
+                        action["text"] if action.get("sentence") else "",
                     )
                 emit(action)
             elif not native:
