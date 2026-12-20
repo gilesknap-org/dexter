@@ -6,7 +6,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from dexter.intent import T3Resolver, corrections
+from dexter.intent import T3Resolver, corrections, eligible
 from dexter.navigation import Bridge, Navigator, Row
 from dexter.router import Router
 from dexter.speech import SilenceGate
@@ -67,7 +67,7 @@ def test_fail_closed(invalid: str | Exception):
     replies: list[dict[str, str]] = []
     bridge = Bridge(0, replies.append, T3Resolver(1234, router.help_message(), []))
     command = router.route("Return me to my last conversation")
-    assert command and "token" in command
+    assert command and "token" not in command
     job = bridge.start(command)
     assert set(job) == {"action", "routing", "request"}
     with patch("dexter.intent.completion", side_effect=[invalid]):
@@ -81,7 +81,15 @@ def test_fail_closed(invalid: str | Exception):
         )
         assert bridge.worker
         bridge.worker.join(1)
-    assert replies[0]["action"] == "notice" and "token" not in replies[0]
+    assert replies == [
+        {
+            "action": "draft",
+            "fallback": "Routing unavailable.",
+            "text": command["text"],
+            "routing": "yes",
+            "request": job["request"],
+        }
+    ]
 
 
 def test_private_context_and_choices():
@@ -118,7 +126,6 @@ def test_draft_and_cancellation():
         reply = resolver.resolve(command, CONTEXT, ROWS, Navigator())
     assert reply == {
         "action": "draft",
-        "token": command["token"],
         "text": command["text"],
     }
     gate = SilenceGate()
@@ -130,7 +137,7 @@ def test_draft_and_cancellation():
     assert not gate.token
     gate.arm("", "fresh")
     gate.resolved({**reply, "request": "fresh"})
-    assert gate.token == reply["token"] and gate.frames == 0
+    assert not gate.token and not gate.pending and gate.frames == 0
 
 
 def test_examples(tmp_path: Path):
@@ -175,3 +182,60 @@ def test_quoted_action_and_manual_port(tmp_path: Path):
         cli.main(["simulate"])
         remote.assert_not_called()
         assert output.call_args.args[0]["intent"] == "route"
+
+
+def test_automatic_requires_clear_dictation():
+    router = Router(awake=True, hybrid=True, automatic=True)
+    for text in [
+        "I need to see my T3 sidebar again",
+        "Could you tuck away the details pane for me?",
+        "Do I owe any of the agents a reply?",
+        "Get the list of threads out of my way please",
+    ]:
+        command = router.route(text)
+        assert command and command.get("intent") == "route" and "token" not in command
+    for text in ["Wouldn't mind seeing the sidebar again", "My chats back please"]:
+        assert router.route(text) == {"action": "draft", "text": text, "manual": "yes"}
+    for text in ["Add a button to show thread details", "We are ready to proceed"]:
+        assert (router.route(text) or {}).get("token")
+    assert "closeHelp" not in eligible("Dismiss the phrase list", False)
+    assert "closeHelp" in eligible("Dismiss the phrase list", True)
+    for verb in ["See", "Display", "Bring back"]:
+        labels = eligible(verb + " my list of threads", False)
+        assert "showSidebar" in labels
+        assert not {"toggleSidebar", "hideSidebar"}.intersection(labels)
+
+
+def test_busy_and_invalid_context():
+    from threading import Thread
+
+    replies: list[dict[str, str]] = []
+    bridge = Bridge(0, replies.append)
+    bridge.worker = Thread()
+    with patch.object(bridge.worker, "is_alive", return_value=True):
+        for context in (CONTEXT, {**CONTEXT, "app": "other"}, {}):
+            job = bridge.start({"intent": "route", "text": "Switch back"})
+            bridge.receive(
+                {
+                    "request": job["request"],
+                    "document": "one",
+                    "context": context,
+                    "rows": [],
+                }
+            )
+    assert (
+        replies[0]["action"] == "draft" and replies[0]["fallback"] == "Resolver busy."
+    )
+    assert "token" not in replies[0]
+    assert [r["action"] for r in replies[1:]] == ["notice", "notice"]
+
+
+def test_observe_manual_navigation_before_inference():
+    nav = Navigator(history=["b"], cursor=0)
+    with patch("dexter.intent.completion", return_value="back") as model:
+        answer = T3Resolver(1234, {}, []).resolve(
+            {"text": "Switch back"}, CONTEXT, ROWS, nav
+        )
+    state = json.loads(model.call_args.args[1]["messages"][1]["content"].split("\n")[0])
+    assert state["recent"] == [ROWS[1].name, ROWS[0].name]
+    assert answer == {"action": "selectThread", "id": "b"}

@@ -13,6 +13,7 @@ function execute({
   choice,
   recent,
   routing,
+  manual,
 }) {
   try {
     const active = globalThis.dexterPrompt;
@@ -118,13 +119,17 @@ function execute({
         location.href,
         context,
         globalThis.navigation?.currentEntry?.key,
-        includeAge ? rows : rows.map(({ age, ...identity }) => identity),
+        rows.map(({ age, status, ...identity }) => identity),
+      ]);
+      const activity = JSON.stringify([
+        rows.map(({ age, status }) => (includeAge ? [age, status] : status)),
       ]);
       if (action === "inspect") {
         if (JSON.stringify(rows).length > 32000)
           throw Error("Sidebar too large");
         globalThis.dexterSnapshot = {
           snapshot,
+          activity,
           editor,
           draft: routing && editor ? read() : undefined,
           request,
@@ -134,7 +139,14 @@ function execute({
         return { rows, context };
       }
 
-      if (!request || prior?.request !== request || prior.snapshot !== snapshot)
+      const dependsOnActivity =
+        action === "notice" || action === "selectThread";
+      if (
+        !request ||
+        prior?.request !== request ||
+        prior.snapshot !== snapshot ||
+        (dependsOnActivity && prior.activity !== activity)
+      )
         throw Error("Sidebar changed. Repeat command.");
       if (
         routing &&
@@ -484,7 +496,8 @@ function execute({
       return;
     }
     if (action === "draft") {
-      if (read() && !ownsDraft()) throw Error("Existing draft");
+      const ownsExisting = read() && ownsDraft();
+      if (read() && !ownsExisting) throw Error("Existing draft");
       editor.focus();
       if (editor.matches("textarea"))
         editor.setSelectionRange(read().length, read().length);
@@ -498,13 +511,15 @@ function execute({
       const expected = [read(), text].filter(Boolean).join(" ");
       document.execCommand("insertText", false, (read() ? " " : "") + text);
       if (read() !== expected) throw Error("Check draft");
+      const held = !!(routing || manual || (ownsExisting && previous.manual));
       globalThis.dexterDraft = {
+        manual: held,
         editor,
         url: location.href,
         text: expected,
-        token,
+        token: held ? undefined : token,
       };
-      return;
+      return { manual: held };
     }
     if (!ownsDraft()) throw Error("No matching Dexter draft");
     if (
@@ -842,6 +857,13 @@ async function dispatch(message, scheduled, { job, source }) {
       });
     } else if (result.result?.clicked) sent();
     else throw Error("Draft no longer available");
+  }
+  if (action === "draft" && result.result?.manual) {
+    return status(
+      "MAN",
+      (message.fallback ? message.fallback + " " : "") +
+        "Draft held for manual send. Say Send it or Discard draft.",
+    );
   }
   if (action === "draft" && message.token) {
     pending = { tab: tabs[index].id, token: message.token };

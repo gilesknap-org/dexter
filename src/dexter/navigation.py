@@ -239,7 +239,7 @@ class Navigator:
     choices: list[Row] = field(default_factory=list[Row])
     expires: float = 0
 
-    def resolve(self, command: Message, rows: list[Row]) -> Message:
+    def observe(self, rows: list[Row]) -> Row | None:
         current = next((r for r in rows if r.current), None)
         if current:
             if self.expected is not None and self.history[self.expected] == current.id:
@@ -248,6 +248,10 @@ class Navigator:
                 self.history = (self.history[: self.cursor + 1] + [current.id])[-50:]
                 self.cursor = len(self.history) - 1
         self.expected = None
+        return current
+
+    def resolve(self, command: Message, rows: list[Row]) -> Message:
+        current = self.observe(rows)
         intent = command["intent"]
         options, self.choices = self.choices, []
         matches: list[Row] = []
@@ -338,6 +342,22 @@ class Navigator:
         )
 
 
+def routing_context(value: object) -> dict[str, Any]:
+    """Validate even when the resolver is busy and filter unneeded fields."""
+    if (
+        not is_record(value)
+        or value.get("app") != "T3"
+        or any(type(value.get(k)) is not bool for k in ("draft", "help"))
+    ):
+        raise ValueError
+    for name in ("sidebar", "details"):
+        if name not in value or (
+            value[name] is not None and type(value[name]) is not bool
+        ):
+            raise ValueError
+    return {k: value[k] for k in ("app", "draft", "help", "sidebar", "details")}
+
+
 class Bridge:
     """One outstanding request. Keep speech and native input responsive."""
 
@@ -378,25 +398,37 @@ class Bridge:
                 message["routing"] = "yes"
             self.emit({**message, "request": command["request"]})
 
+        routing = command["intent"] == "route"
+        try:
+            rows = parse(data["rows"])
+            document = data["document"]
+            if type(document) is not str or not document:
+                raise ValueError
+            context = routing_context(data.get("context")) if routing else {}
+        except (ValueError, TypeError, KeyError):
+            reply(notice("Invalid T3 context. Repeat the request."))
+            return
+
+        def fallback(reason: str) -> Message:
+            if routing:
+                return {"action": "draft", "text": command["text"], "fallback": reason}
+            return notice(reason)
+
         if self.worker and self.worker.is_alive():
-            reply(notice("Resolver busy. Repeat shortly."))
+            reply(fallback("Resolver busy."))
             return
 
         def work() -> None:
             try:
-                rows = parse(data["rows"])
-                document = data["document"]
-                if type(document) is not str or not document:
-                    raise ValueError
                 if document != self.document:
                     self.navigator = Navigator(self.navigator.port)
                     self.document = document
                 if command["intent"] == "route":
-                    if not self.resolver or not is_record(data.get("context")):
+                    if not self.resolver:
                         raise ValueError
                     self.navigator.choices = []
                     answer = self.resolver.resolve(
-                        command, data["context"], rows, self.navigator
+                        command, context, rows, self.navigator
                     )
                 else:
                     answer = self.navigator.resolve(command, rows)
@@ -416,9 +448,7 @@ class Bridge:
             ):
                 answer = notice("Could not resolve thread. Repeat the exact title.")
                 if command["intent"] == "route":
-                    answer = notice(
-                        "Routing unavailable. Repeat or say Dictate literally."
-                    )
+                    answer = fallback("Routing unavailable.")
             reply(answer)
 
         self.worker = Thread(target=work, daemon=True)

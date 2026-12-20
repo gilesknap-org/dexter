@@ -262,8 +262,8 @@ adjust the GPU layers if sharing memory with another workload.
 
 Extension 0.1.11 and the matching native host can use Qwen3 4B Instruct
 on a trusted local llama.cpp server. This is a separate opt-in from
-description matching. Start in manual send mode. A missed control can
-become dictation, and automatic sending still applies to completed drafts.
+description matching. Start in manual send mode. Unfamiliar wording can
+still be mistaken for dictation, especially without a clear UI reference.
 
 ```sh
 llama-server -m "$MODEL" --host 127.0.0.1 --port 8091 --alias local \
@@ -301,14 +301,21 @@ want remote classification to stay off after removing the ports.
 - Grammar and Python limit replies to draft, clarification, visible title
   suggestions, history, status, sidebar, details and voice help. Say
   “Choose thread one” to accept a suggested match. Even a single model
-  nomination needs confirmation. Only Python supplies draft text and
-  automatic-send tokens. The model cannot send, discard, approve, change
-  settings or issue shortcuts. The four seconds of silence start after
-  resolution. Speak to interrupt or say “Wait”.
+  nomination needs confirmation. Panel toggles require the word “toggle”.
+  The classifier can dismiss voice help only when it is open. It cannot
+  send, discard, approve, change settings or issue shortcuts.
+- With automatic sending enabled, Python can still arm clear, complete
+  dictation such as “Add a button to show thread details”. Model-routed
+  drafts and uncertain control phrases stay manual, including after more
+  dictation is appended. Look for the MAN badge. Review the whole draft
+  and say “Send it” or “Discard draft”. Speak to interrupt or say “Wait”.
 - The request has a four-second inference deadline and a 12-token output
-  limit. Invalid answers and server errors leave the composer untouched.
-  Focus, document, location, sidebar, panel and draft changes can invalidate
-  a reply. Repeat or dictate literally if routing is unavailable. A hidden
+  limit. For a timeout, invalid answer, busy resolver or unavailable server,
+  Dexter keeps the original speech as a manual draft only if the focused T3
+  document, location, sidebar identities, panels and composer still match.
+  Hover over the badge for the reason. Cancellation or a stale reply prevents
+  insertion. Status ticks invalidate selections and status answers but leave
+  dictation, help and panel requests alone. A hidden
   sidebar limits status and history. A different app would need its own
   resolver, browser context checks and execution policy.
 
@@ -329,7 +336,8 @@ With the server above running, use a clean checkout and run
 
 ```sh
 uv run --locked python evaluation/run.py 8091 evaluation/trial.txt \
-  evaluation/held-out.txt evaluation/final.txt
+  evaluation/held-out.txt evaluation/final.txt evaluation/regression.txt \
+  evaluation/fresh.txt
 ```
 
 Stop the server afterwards. The runner uses synthetic text, a fixed sidebar
@@ -337,9 +345,10 @@ and seeded history, with no user config, Chrome or microphone. It times the
 production router and resolver after warmup and reports mismatches by line.
 A correct single suggestion counts as a title match, multiple options count
 as clarification. Timings exclude speech recognition, Chrome and confirmation.
-The original trial and first holdout informed development. The final set
-was reserved for a separate measurement. Use new examples for future blind
-tests.
+The runner enables automatic sending and counts tokens issued for controls
+and dictation separately. It never sends anything. Help is open for dismissal
+cases. The first four sets informed development. The fresh set was reserved
+for this revision. Use new examples for future blind tests.
 
 ## Target session
 

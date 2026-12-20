@@ -81,7 +81,7 @@ class SilenceGate:
         with self.lock:
             if self.pending and message.get("request") == self.pending:
                 self.pending = ""
-                self.reset(message.get("token", ""))
+                self.reset("")
 
     def reset(self, token: str) -> None:
         self.token = token

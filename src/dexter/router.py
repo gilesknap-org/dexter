@@ -239,11 +239,32 @@ class Router:
             if action in ACTIONS:
                 return {"action": action}
         draft = {"action": "draft", "text": text.strip()}
-        if self.automatic and complete(text):
-            draft["token"] = secrets.token_hex(12)
         if self.hybrid and len(text) <= 320 and control_candidate(key, text):
             draft.update(action="inspect", intent="route")
+        elif self.hybrid and self.automatic and uncertain_control(key):
+            draft["manual"] = "yes"
+        elif self.automatic and complete(text):
+            draft["token"] = secrets.token_hex(12)
         return draft
+
+
+def uncertain_control(key: str) -> bool:
+    """Catch control vocabulary even when the request grammar missed it."""
+    if re.match(
+        r"^(?:please )?(?:(?:can|could|would) you )?"
+        r"(?:implement|fix|debug|review|explain|write|design|add|build|refactor|"
+        r"update|document|test|rename|change|compare)\b",
+        key,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:t3|side ?bar|panels?|panes?|details?|threads?|chats?|agents?|"
+            r"conversations?|help|phrases?|commands?|back|forward|switch|jump|"
+            r"navigate|busy|running|approvals?|input|reply|attention|jobs?)\b",
+            key,
+        )
+    )
 
 
 def control_candidate(key: str, text: str) -> bool:
@@ -258,16 +279,16 @@ def control_candidate(key: str, text: str) -> bool:
         return False
     phrase = re.sub(
         r"^(?:dexter )?(?:please )?(?:(?:can|could|would|will) (?:you|we|i) "
-        r"|let s |i d like to )?(?:please )?",
+        r"|let s |i d like to |i need to |i want to )?(?:please )?",
         "",
         key,
     )
     return bool(
         re.match(
-            r"^(?:switch|jump|move|take|return|bring|go|navigate|back|forward|"
-            r"open|close|show|hide|toggle|collapse|expand|dismiss|put|get|pull|"
+            r"^(?:switch|jump|hop|move|take|return|bring|go|navigate|back|forward|"
+            r"open|close|show|hide|toggle|collapse|expand|dismiss|put|get|pull|tuck|"
             r"reveal|display|list|see|remind|tell|give|"
-            r"what|which|any|is|are|do any|who|where|how many)\b",
+            r"what|which|any|is|are|do any|do i owe|who|where|how many)\b",
             phrase,
         )
     )

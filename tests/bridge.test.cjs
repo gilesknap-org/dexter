@@ -795,3 +795,70 @@ test("hybrid panel replies recheck state and app identity", async () => {
   await assert.rejects(b.route({ ...job, action: "inspect" }), /local T3/);
   assert.deepEqual(b.clicks, []);
 });
+
+test("status changes only invalidate activity-dependent hybrid replies", async () => {
+  for (const action of [
+    "draft",
+    "showSidebar",
+    "selectThread",
+    "notice",
+    "closeHelp",
+  ]) {
+    const b = sidebar();
+    const job = { routing: "yes", request: "q" };
+    await b.route({ ...job, action: "inspect" });
+    const row = b.rows[1],
+      original = row.getAttribute;
+    row.getAttribute = function (attr) {
+      const value = original.call(this, attr);
+      return attr === "aria-label" ? value.replace("Input", "Working") : value;
+    };
+    const reply = b.route({ ...job, action, id: "two", text: "Original" });
+    if (action === "selectThread" || action === "notice")
+      await assert.rejects(reply, /Sidebar changed/);
+    else await reply;
+    if (action === "draft") assert.equal(b.editor.value, "Original");
+    if (action === "showSidebar") assert.deepEqual(b.clicks, ["sidebar"]);
+  }
+});
+
+test("failed routing holds the whole draft even after more dictation", async () => {
+  const b = sidebar();
+  const job = { routing: "yes", request: "q" };
+  await b.route({ ...job, action: "inspect" });
+  await b.route({
+    ...job,
+    action: "draft",
+    text: "Switch back",
+    fallback: "Offline",
+  });
+  assert.equal(b.badge(), "MAN");
+  await b.route({ action: "draft", text: "Next sentence", token: "new" });
+  await b.route({ action: "autoSend", token: "new" });
+  assert.equal(b.editor.value, "Switch back Next sentence");
+  assert.equal(b.sent(), 0);
+});
+
+test("cancellation and stale context suppress fallback drafts", async () => {
+  for (const change of ["speech", "hold", "url", "focus", "app", "editor"]) {
+    const b = sidebar();
+    const job = { routing: "yes", request: "q" };
+    await b.route({ ...job, action: "inspect" });
+    if (change === "url") b.context.location.href = "/thread/2";
+    else if (change === "focus") b.context.document.hasFocus = () => false;
+    else if (change === "app")
+      b.context.location.origin = "https://example.org";
+    else if (change === "editor") b.editor.value = "Edited";
+    else await b.route({ action: change });
+    const reply = b.route({
+      ...job,
+      action: "draft",
+      text: "Switch back",
+      fallback: "Offline",
+    });
+    if (["speech", "hold"].includes(change)) await reply;
+    else await assert.rejects(reply);
+    assert.equal(b.editor.value, change === "editor" ? "Edited" : "");
+    assert.equal(b.sent(), 0);
+  }
+});

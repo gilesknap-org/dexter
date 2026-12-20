@@ -27,20 +27,24 @@ CONTEXT = {
     "draft": False,
     "help": False,
 }
-router = Router(awake=True, hybrid=True)
+router = Router(awake=True, hybrid=True, automatic=True)
 resolver = T3Resolver(int(sys.argv[1]), router.help_message(), [])
 
 
-def predict(text: str) -> str:
+def predict(text: str, help_open: bool = False) -> tuple[str, bool]:
     nav = Navigator(history=["shortcuts", "here", "window"], cursor=1)
     command = router.route(text)
     assert command
     if command["action"] != "inspect":
-        return command["action"]
+        return command["action"], bool(command.get("token"))
     if command["intent"] == "route":
-        result = resolver.resolve(command, CONTEXT, ROWS, nav)
+        result = resolver.resolve(command, {**CONTEXT, "help": help_open}, ROWS, nav)
     else:
         result = nav.resolve(command, ROWS)
+    return score(result, nav), bool(result.get("token"))
+
+
+def score(result: dict[str, str], nav: Navigator) -> str:
     if nav.choices:
         return nav.choices[0].id if len(nav.choices) == 1 else "clarify"
     if result["action"] == "selectThread":
@@ -61,6 +65,7 @@ def predict(text: str) -> str:
 
 predict("What can I do with voice commands here?")
 for filename in sys.argv[2:]:
+    exposed = armed = 0
     scores: dict[str, list[tuple[bool, float]]] = defaultdict(list)
     for i, line in enumerate(Path(filename).read_text().splitlines(), 1):
         if " " not in line:
@@ -68,7 +73,12 @@ for filename in sys.argv[2:]:
             continue
         expected, text = line.split(" ", 1)
         start = time.perf_counter()
-        result = predict(text)
+        result, token = predict(text, expected == "closeHelp")
+        if token:
+            if expected == "draft":
+                armed += 1
+            else:
+                exposed += 1
         ms = 1000 * (time.perf_counter() - start)
         kind = (
             "dictation"
@@ -92,3 +102,4 @@ for filename in sys.argv[2:]:
             round(statistics.median(times), 2),
             round(times[math.ceil(0.95 * len(rows)) - 1], 2),
         )
+    print("controls armed", exposed, "dictations armed", armed)

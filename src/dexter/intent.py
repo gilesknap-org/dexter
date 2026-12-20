@@ -7,7 +7,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from .navigation import PANELS, Message, Navigator, Row, completion, notice, words
+from .navigation import (
+    PANELS,
+    Message,
+    Navigator,
+    Row,
+    completion,
+    notice,
+    routing_context,
+    words,
+)
 
 LABELS = (
     "draft",
@@ -23,7 +32,7 @@ LABELS = (
 )
 
 
-def eligible(text: str) -> list[str]:
+def eligible(text: str, help_open: bool) -> list[str]:
     """Constrain directional and status actions to evidence in the utterance."""
     key = words(text)
     labels = list(LABELS)
@@ -38,18 +47,22 @@ def eligible(text: str) -> list[str]:
             labels.remove(label)
     if re.search(r"\b(?:thread|conversation|chat)(?: for me| please)?$", key):
         labels.remove("help")
+    if not help_open or "help" not in labels:
         labels.remove("closeHelp")
     for label in PANELS:
         topic = (
-            r"side ?bar|side panel|(?:thread|chat|conversation) list|left"
+            r"side ?bar|side panel|(?:thread|chat|conversation) list|left|"
+            r"list of (?:my )?(?:threads|chats|conversations)"
             if label.endswith("Sidebar")
             else r"details?|right|information"
         )
-        if not re.search(r"\b(?:" + topic + r")\b", key):
+        if (
+            label.startswith("toggle") and "toggle" not in key.split()
+        ) or not re.search(r"\b(?:" + topic + r")\b", key):
             labels.remove(label)
-    if re.search(r"\b(show|bring up|expand|reveal|open)\b", key):
+    if re.search(r"\b(show|see|display|bring (?:up|back)|expand|reveal|open)\b", key):
         labels = [label for label in labels if not label.startswith(("hide", "toggle"))]
-    if re.search(r"\b(hide|close|collapse|out of|away|rid of)\b", key):
+    if re.search(r"\b(hide|close|collapse|out of|away|tuck|rid of)\b", key):
         labels = [label for label in labels if not label.startswith(("show", "toggle"))]
     return labels
 
@@ -104,6 +117,11 @@ Put away the command list => closeHelp
 Reveal my conversation list => showSidebar
 Bring up the conversation details => showDetails
 Get the side panel out of my way => hideSidebar
+I want to see my conversations => showSidebar
+Tuck the information pane away => hideDetails
+Are any agents waiting for a response => input
+Put the thread list away => hideSidebar
+Describe how the conversation list works => draft
 Answer with just one label."""
 
 
@@ -120,21 +138,12 @@ class T3Resolver:
         rows: list[Row],
         navigator: Navigator,
     ) -> Message:
-        if context.get("app") != "T3" or any(
-            type(context.get(k)) is not bool for k in ("draft", "help")
-        ):
-            raise ValueError
-        state = {k: context[k] for k in ("app", "draft", "help")}
-        for name in ("sidebar", "details"):
-            value = context[name]
-            if value is not None and type(value) is not bool:
-                raise ValueError
-            state[name] = value
+        state = routing_context(context)
         visible = rows[:40]
-        current = next((r for r in rows if r.current), None)
+        current = navigator.observe(rows)
         titles = {f"row{i}": r.name[:100] for i, r in enumerate(visible)}
         text = command["text"]
-        labels = [*eligible(text), *titles]
+        labels = [*eligible(text, context["help"]), *titles]
         history = navigator.history[: navigator.cursor + 1][-3:]
         state.update(
             current=current.name[:100] if current else None,
@@ -163,9 +172,7 @@ class T3Resolver:
         if label not in labels:
             raise ValueError
         if label == "draft":
-            return {k: v for k, v in command.items() if k in ("text", "token")} | {
-                "action": "draft"
-            }
+            return {"action": "draft", "text": text}
         if label == "help":
             return self.help_message.copy()
         if label in PANELS or label == "closeHelp":
@@ -182,6 +189,13 @@ class T3Resolver:
             options = [
                 r for r in rows if match and f" {match[1]} " in f" {words(r.title)} "
             ]
+            if not options:
+                # Prefer a spoken full title over an unrelated nomination.
+                options = [
+                    r
+                    for r in rows
+                    if words(r.title) and f" {words(r.title)} " in f" {words(text)} "
+                ]
             if not options and label in titles:
                 options = [visible[int(label[3:])]]
             if options:
