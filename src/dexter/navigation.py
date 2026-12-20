@@ -17,20 +17,54 @@ import httpx
 from rapidfuzz.fuzz import ratio
 
 Message = dict[str, str]
+PANEL_VERBS = {
+    "show": ("show", "show me", "open", "open up", "expand", "bring up", "pull up"),
+    "hide": ("hide", "close", "collapse", "dismiss", "shut", "put away"),
+    "toggle": ("toggle",),
+}
+PANEL_NAMES = {
+    "Sidebar": (
+        "sidebar",
+        "side bar",
+        "side panel",
+        "sidepanel",
+        "side pane",
+        "left panel",
+        "left pane",
+        "left sidebar",
+        "left side bar",
+        "left side panel",
+        "left hand panel",
+        "thread list",
+        "list of threads",
+    ),
+    "Details": (
+        "details",
+        "thread details",
+        "details panel",
+        "thread details panel",
+        "details pane",
+        "thread details pane",
+        "right panel",
+        "right pane",
+        "right sidebar",
+        "right side bar",
+        "right side panel",
+        "right hand panel",
+    ),
+}
 PANELS = {
     verb + panel: tuple(
-        f"{verb} {article}{noun}" for article in ("", "the ") for noun in names
+        f"{alias} {article}{noun}"
+        for alias in aliases
+        for article in ("", "the ", "my ")
+        for noun in names
+        # Keep legacy bare forms, but leave “show me the details” to dictation.
+        if noun != "details" or (alias == verb and article != "my ")
     )
-    for panel, names in (
-        ("Sidebar", ("sidebar", "side bar")),
-        ("Details", ("details", "thread details")),
-    )
-    for verb in ("show", "hide", "toggle")
+    for panel, names in PANEL_NAMES.items()
+    for verb, aliases in PANEL_VERBS.items()
 }
-PANELS["showDetails"] += ("open thread details", "open the thread details")
-PANELS["showSidebar"] += ("open sidebar", "open the sidebar")
-PANELS["hideSidebar"] += ("close sidebar", "close the sidebar")
-PANELS["hideDetails"] += ("close thread details", "close the thread details")
 COMMANDS = {
     **PANELS,
     "newThread": (
@@ -75,9 +109,24 @@ def non_chat_destination(key: str) -> bool:
     )
 
 
-# Only these actions may be inferred from spelling similarity.
+# Keep spelling correction limited to the original short commands. Long
+# aliases can score highly even when a content word changes.
+FUZZY_PANELS = {
+    verb + panel: tuple(
+        f"{verb} {article}{noun}" for article in ("", "the ") for noun in names
+    )
+    for panel, names in (
+        ("Sidebar", ("sidebar", "side bar")),
+        ("Details", ("details", "thread details")),
+    )
+    for verb in ("show", "hide", "toggle")
+}
+FUZZY_PANELS["showDetails"] += ("open thread details", "open the thread details")
+FUZZY_PANELS["showSidebar"] += ("open sidebar", "open the sidebar")
+FUZZY_PANELS["hideSidebar"] += ("close sidebar", "close the sidebar")
+FUZZY_PANELS["hideDetails"] += ("close thread details", "close the thread details")
 SAFE = {
-    **PANELS,
+    **FUZZY_PANELS,
     "next": ("next thread",),
     "previous": ("previous thread", "prior thread"),
     "nextTab": ("next tab",),
@@ -106,6 +155,34 @@ def conversational(key: str) -> str:
     return re.sub(r"\bt (?:three|3)\b", "t3", phrase)
 
 
+PANEL_PHRASES = {phrase for aliases in PANELS.values() for phrase in aliases}
+PANEL_PREFIXES = PANEL_PHRASES | {
+    f"{verb} {article}details"
+    for verbs in PANEL_VERBS.values()
+    for verb in verbs
+    for article in ("", "the ", "my ")
+}
+MAX_PANEL_WORDS = max(len(prefix.split()) for prefix in PANEL_PREFIXES)
+
+
+def panel_prose(key: str) -> bool:
+    """Keep ambiguous details requests and longer prompts out of navigation."""
+    phrase = conversational(key)
+    if phrase.removesuffix(" for me") in PANEL_PHRASES:
+        return False
+    # Preserve hybrid requests like “bring up the sidebar again”.
+    if (
+        phrase.endswith(" sidebar again")
+        and phrase.removesuffix(" again") in PANEL_PHRASES
+    ):
+        return False
+    parts = phrase.split(maxsplit=MAX_PANEL_WORDS)
+    return any(
+        " ".join(parts[:i]) in PANEL_PREFIXES
+        for i in range(2, min(len(parts), MAX_PANEL_WORDS) + 1)
+    )
+
+
 def action(intent: str) -> Message:
     if intent in {"back", "forward", "recent", "current", "working", "input"}:
         return {"action": "inspect", "intent": intent}
@@ -131,8 +208,9 @@ def request(
     phrase = re.sub(r"^switch thread (?:to|two) (?=\S)", "switch to thread ", phrase)
     if trace is not None:
         trace.update(normalized=phrase, match="pattern")
+    panel_phrase = phrase.removesuffix(" for me")
     for intent, aliases in COMMANDS.items():
-        if phrase in aliases:
+        if (panel_phrase if intent in PANELS else phrase) in aliases:
             return action(intent)
     if re.fullmatch(r"choose thread (one|two|three|four|five|[1-5])", phrase):
         return {"action": "inspect", "intent": phrase}

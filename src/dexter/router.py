@@ -316,8 +316,11 @@ class Router:
         nav_key = key.removeprefix(prefix)
         if normalize(self.wake) == "hey dexter":
             nav_key = nav_key.removeprefix("dexter ")
-        if not option and (
-            local := navigation.request(nav_key, trace, hybrid=self.hybrid)
+        panel_prose = navigation.panel_prose(nav_key)
+        if (
+            not option
+            and not panel_prose
+            and (local := navigation.request(nav_key, trace, hybrid=self.hybrid))
         ):
             if local["action"] == "draft":
                 local["text"] = text.strip()
@@ -326,6 +329,7 @@ class Router:
             return local
         if (
             not self.hybrid
+            and not panel_prose
             and self.classify
             and len(text) <= 160
             and not re.search(r"\bthreads?\b", key)
@@ -346,6 +350,7 @@ class Router:
         if (
             self.hybrid
             and not coding
+            and not panel_prose
             and len(text) <= 320
             and control_candidate(key, text)
         ):
