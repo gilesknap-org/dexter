@@ -175,7 +175,12 @@ def main(args: Sequence[str] | None = None) -> None:
         if router.hybrid
         else None
     )
-    bridge = Bridge(port(model), reply, resolver)
+
+    def abandon(request: str) -> None:
+        if gate:
+            gate.abandon(request)
+
+    bridge = Bridge(port(model), reply, resolver, abandon)
     if native:
         router.automatic = preference.exists()
         router.shortcuts.chime = (CONFIG / "shortcut-chime").is_file()

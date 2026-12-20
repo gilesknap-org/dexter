@@ -413,3 +413,84 @@ def test_bad_sidebar_uses_manual_fallback_only():
     )
     assert replies[0]["action"] == "draft" and "token" not in replies[0]
     assert not bridge.worker
+
+
+def test_failed_inspection_releases_only_its_own_speech():
+    gate = SilenceGate()
+    bridge = Bridge(0, lambda _: pytest.fail("unexpected reply"), abandon=gate.abandon)
+    job = bridge.start({"intent": "route", "text": "Old question"})
+    gate.arm("", job["request"], "Old question")
+    bridge.receive({"request": job["request"], "abandoned": True})
+    assert not bridge.pending and not gate.pending and not gate.original
+    assert gate.update(True) is None
+    fresh = {"action": "draft", "text": "New sentence", "token": "unsafe"}
+    assert gate.continuation(fresh) == {
+        "action": "draft",
+        "text": "New sentence",
+        "manual": "yes",
+    }
+    new = bridge.start({"intent": "route", "text": "Another question"})
+    gate.arm("", new["request"], "Another question")
+    bridge.receive({"request": job["request"], "abandoned": True})
+    assert not gate.resolved(job)
+    assert gate.pending == bridge.pending["request"] == new["request"]
+    assert gate.resolved(new)
+
+
+@pytest.mark.parametrize("noise", [False, True])
+def test_expiry_without_transcript(noise: bool):
+    gate = SilenceGate()
+    with patch("dexter.speech.time.monotonic", return_value=100) as clock:
+        gate.arm("", "old", "First sentence")
+        deadline = 106
+        if noise:
+            clock.return_value = 102
+            assert gate.update(True) == {"action": "continuing", "request": "old"}
+            deadline = 137
+        clock.return_value = deadline - 0.01
+        assert gate.update(False) is None
+        assert gate.pending == "old"
+        clock.return_value = deadline
+        assert gate.update(False) is None
+        assert not gate.pending and not gate.original and not gate.interrupted
+        assert not gate.resolved({"request": "old"})
+        clock.return_value = 500
+        assert gate.update(True) is None
+        assert gate.continuation(
+            {"action": "draft", "token": "auto", "text": "Fresh"}
+        ) == {"action": "draft", "manual": "yes", "text": "Fresh"}
+
+
+def test_deadline_rechecked_without_audio_updates():
+    gate = SilenceGate()
+    with patch("dexter.speech.time.monotonic", return_value=100) as clock:
+        gate.arm("", "old", "Old question")
+        clock.return_value = 200
+        assert not gate.resolved({"request": "old"})
+        gate.arm("", "next", "Next sentence")
+        gate.update(True)
+        clock.return_value = 240
+        assert gate.continuation(
+            {"action": "draft", "text": "Valid", "token": "late"}
+        ) == {"action": "draft", "text": "Valid", "manual": "yes"}
+
+
+def test_abandon_after_rows_received():
+    gate = SilenceGate()
+    bridge = Bridge(0, lambda _: None, abandon=gate.abandon)
+    request = bridge.start({"intent": "route", "text": "First"})["request"]
+    gate.arm("", request, "First")
+    bridge.receive(
+        {
+            "request": request,
+            "document": "doc",
+            "context": CONTEXT,
+            "unavailable": True,
+            "rows": [],
+        }
+    )
+    assert not bridge.pending
+    gate.update(True)
+    bridge.receive({"request": request, "abandoned": True})
+    assert not gate.pending and not gate.original
+    assert not gate.resolved({"request": request})

@@ -7,7 +7,7 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from threading import Thread
+from threading import Lock, Thread
 from typing import TYPE_CHECKING, Any, TypeGuard
 
 if TYPE_CHECKING:
@@ -377,7 +377,10 @@ class Bridge:
         port: int,
         emit: Callable[[Message], None],
         resolver: "Resolver | None" = None,
+        abandon: Callable[[str], None] | None = None,
     ):
+        self.abandon = abandon
+        self.lock = Lock()
         self.resolver = resolver
         self.navigator = Navigator(port)
         self.document = ""
@@ -388,7 +391,8 @@ class Bridge:
 
     def start(self, command: Message) -> Message:
         token = secrets.token_hex(12)
-        self.pending = {**command, "request": token}
+        with self.lock:
+            self.pending = {**command, "request": token}
         message = {"action": "inspect", "request": token}
         if command["intent"] == "route":
             message["routing"] = "yes"
@@ -399,10 +403,20 @@ class Bridge:
         return message
 
     def receive(self, data: dict[str, Any]) -> None:
-        command = self.pending
-        if not command or data.get("request") != command["request"]:
+        request = data.get("request")
+        if not isinstance(request, str) or not request:
             return
-        self.pending = {}
+        with self.lock:
+            command = self.pending
+            if command.get("request") == request:
+                self.pending = {}
+        # Chrome can abandon the request after the worker consumed its rows.
+        if data.get("abandoned") is True:
+            if self.abandon:
+                self.abandon(request)
+            return
+        if command.get("request") != request:
+            return
 
         def reply(message: Message) -> None:
             if command["intent"] == "route":

@@ -746,10 +746,28 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (message.decision === "dismiss") finish(job);
 });
 
+function clearInspection(completed = false) {
+  const job = inspection;
+  inspection = undefined;
+  if (!job?.routing) return;
+  clearTimeout(job.timer);
+  if (!completed) port?.postMessage({ request: job.request, abandoned: true });
+}
+
+function limitInspection(job, ms) {
+  if (job.timer) clearTimeout(job.timer);
+  job.deadline = Date.now() + ms;
+  job.timer = setTimeout(() => {
+    if (inspection !== job) return;
+    interrupt();
+    status("?", "Speech request expired. Repeat the full dictation.");
+  }, ms);
+}
+
 function interrupt() {
   if (promptJob) finish(promptJob);
   generation++;
-  inspection = undefined;
+  clearInspection();
   if (waiting) clearTimeout(waiting.timer);
   if (pending || waiting) {
     status(automatic ? "AUT" : "ON", "Automatic send cancelled");
@@ -783,10 +801,11 @@ async function route(message) {
     if (
       inspection?.routing &&
       inspection.request === message.request &&
-      Date.now() <= inspection.deadline
+      !inspection.continuing &&
+      Date.now() < inspection.deadline
     ) {
       inspection.continuing = true;
-      inspection.deadline = Date.now() + 35000;
+      limitInspection(inspection, 35000);
       return status("MAN", "Continuing dictation. Say Wait to cancel.");
     }
     return status(
@@ -822,12 +841,14 @@ async function route(message) {
       source.request !== message.request ||
       source.routing !== message.routing ||
       (source.continuing && !message.joined) ||
-      Date.now() > source.deadline)
+      !source.documentId ||
+      Date.now() >= source.deadline)
   ) {
     if (message.joined)
       status("?", "Original composer unavailable. Repeat the full dictation.");
     return;
   }
+  if (reply) clearInspection(true);
   const scheduled = pending;
   if (action === "autoSend") pending = undefined;
   else interrupt();
@@ -844,6 +865,18 @@ async function route(message) {
       : "Listening with manual sending",
   );
   if (action === "wake") return;
+  if (action === "inspect" && message.routing) {
+    // Own the request before awaiting focus, tab lookup or script injection.
+    const job = { request: message.request, routing: message.routing };
+    inspection = job;
+    limitInspection(job, 6000);
+    try {
+      await dispatch(message, scheduled, {});
+    } finally {
+      if (inspection === job && !job.documentId) clearInspection();
+    }
+    return;
+  }
   if (action !== "prompt")
     return dispatch(message, scheduled, { source: reply ? source : undefined });
   const job = { request: message.request };
@@ -867,6 +900,7 @@ async function dispatch(message, scheduled, { job, source }) {
   const index = tabs.findIndex((tab) => tab.active);
   if (index < 0) throw Error("No active tab");
   if (source && tabs[index].id !== source.tab) return;
+  if (action === "inspect" && message.routing) inspection.tab = tabs[index].id;
   if (action === "autoSend" && scheduled?.tab !== tabs[index].id) return;
   if (action === "nextTab" || action === "prevTab") {
     const delta = action === "nextTab" ? 1 : -1;
@@ -916,13 +950,17 @@ async function dispatch(message, scheduled, { job, source }) {
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);
   if (action === "inspect" && result.result?.rows && result.documentId) {
-    inspection = {
-      request: message.request,
-      tab: tabs[index].id,
-      documentId: result.documentId,
-      routing: message.routing,
-      deadline: Date.now() + 6000,
-    };
+    if (message.routing) {
+      if (Date.now() >= inspection.deadline) return;
+      inspection.documentId = result.documentId;
+    } else {
+      inspection = {
+        request: message.request,
+        tab: tabs[index].id,
+        documentId: result.documentId,
+        deadline: Date.now() + 6000,
+      };
+    }
     port.postMessage({
       request: message.request,
       document: result.documentId,

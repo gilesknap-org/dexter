@@ -322,10 +322,14 @@ want remote classification to stay off after removing the ports.
   A second conversational request during this interval also counts as text.
   Exact commands still take precedence. Say “Wait” or “Cancel” to abandon
   the pending sentence. “Discard draft” still discards an owned draft.
-  Chrome allows up to 35 seconds for the continuation after speech starts.
-  If the composer can no longer be verified, check the badge, return to T3
-  and repeat the full dictation. Subsequent text may be held for review
-  to prevent a partial automatic send.
+  Chrome and the native host allow six seconds for the routing request.
+  If speech resumes in that interval, they allow up to 35 seconds from
+  speech onset for a continuation. Noise without a transcript cannot
+  extend that deadline again. A failed inspection, loss of focus or tab
+  change abandons the request. After abandonment or expiry, the next
+  dictated sentence starts separately and may be held for manual review
+  to prevent a partial automatic send. Check the badge and repeat any
+  missing text in the intended T3 composer.
 - The request has a four-second inference deadline and a 12-token output
   limit. For a timeout, invalid answer, busy resolver or unavailable server,
   Dexter keeps the original speech as a manual draft only if the focused T3

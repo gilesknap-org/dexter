@@ -945,3 +945,81 @@ test("unusable sidebar degrades to manual dictation only on a verified composer"
     await assert.rejects(b.route({ action: "inspect", request: "ordinary" }));
   }
 });
+
+test("failed routing inspections notify the host and hold fresh dictation", async () => {
+  for (const reason of ["modal", "focus", "tab", "unavailable"]) {
+    const b = sidebar(),
+      job = { request: "old", routing: "yes" };
+    const doc = b.context.document,
+      original = doc.querySelector;
+    const tabs = b.context.chrome.tabs,
+      query = tabs.query;
+    if (reason === "modal")
+      doc.querySelector = (s) => (s.includes("dialog") ? {} : original(s));
+    if (reason === "focus") doc.hasFocus = () => false;
+    if (reason === "tab") b.context.location.origin = "https://example.org";
+    if (reason === "unavailable")
+      tabs.query = async () => [{ id: 1, active: true }];
+    const result = b.route({ ...job, action: "inspect" });
+    if (reason === "unavailable") await result;
+    else await assert.rejects(result);
+    assert.deepEqual(JSON.parse(JSON.stringify(b.messages)), [
+      { request: "old", abandoned: true },
+    ]);
+    doc.querySelector = original;
+    doc.hasFocus = () => true;
+    tabs.query = query;
+    b.context.location.origin = "http://127.0.0.1:3773";
+    await b.route({ ...job, action: "showSidebar" });
+    await b.route({ action: "draft", text: "Fresh sentence", token: "unsafe" });
+    await b.route({ action: "autoSend", token: "unsafe" });
+    assert.equal(b.editor.value, "Fresh sentence");
+    assert.equal(b.badge(), "MAN");
+    assert.equal(b.sent(), 0);
+    assert.deepEqual(b.clicks, []);
+  }
+});
+
+test("inspection timeout or tab loss abandons only the pending request", async () => {
+  for (const reason of ["focus", "timeout", "noise"]) {
+    const b = sidebar(),
+      job = { request: "old", routing: "yes" };
+    await b.route({ ...job, action: "inspect" });
+    if (reason === "noise")
+      await b.route({ action: "continuing", request: "old" });
+    if (reason === "focus") b.context.interrupt();
+    else await b.tick();
+    assert.equal(b.messages.at(-1).abandoned, true);
+    assert.equal(b.messages.at(-1).request, "old");
+    await b.route({ ...job, action: "draft", joined: "yes", text: "Stale" });
+    await b.route({ ...job, action: "inspect", request: "new" });
+    await b.route({ ...job, action: "showSidebar" });
+    await b.route({ ...job, request: "new", action: "draft", text: "Fresh" });
+    await b.tick();
+    assert.equal(b.editor.value, "Fresh");
+    assert.deepEqual(b.clicks, []);
+    assert.equal(b.messages.filter((m) => m.abandoned).length, 1);
+  }
+});
+
+test("focus loss during a pending tab lookup abandons before any rows", async () => {
+  const b = sidebar(),
+    tabs = b.context.chrome.tabs;
+  let release;
+  tabs.query = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  const lookup = b.route({
+    action: "inspect",
+    routing: "yes",
+    request: "early",
+  });
+  await new Promise(setImmediate);
+  b.context.interrupt();
+  release([{ active: true, id: 1, url: "http://127.0.0.1:3773/" }]);
+  await lookup;
+  assert.deepEqual(JSON.parse(JSON.stringify(b.messages)), [
+    { request: "early", abandoned: true },
+  ]);
+});

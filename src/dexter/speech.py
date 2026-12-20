@@ -72,6 +72,8 @@ class SilenceGate:
         self.pending = ""
         self.original = ""
         self.interrupted = False
+        self.deadline = 0.0
+        self.hold_next = False
         self.lock = Lock()
 
     def arm(self, token: str, pending: str = "", original: str = "") -> None:
@@ -80,23 +82,43 @@ class SilenceGate:
             self.original = original
             self.interrupted = False
             self.reset(token)
+            self.deadline = self.start + 6 if pending else 0
+
+    def clear_request(self) -> None:
+        self.pending = self.original = ""
+        self.interrupted = False
+        self.deadline = 0
+
+    def abandon(self, request: str) -> None:
+        with self.lock:
+            if request and request == self.pending:
+                self.clear_request()
+                self.hold_next = True
+
+    def expire(self) -> None:
+        # Called under the lock, including after a pause in audio delivery.
+        if self.pending and time.monotonic() >= self.deadline:
+            self.clear_request()
+            self.hold_next = True
 
     def resolved(self, message: dict[str, str]) -> bool:
         """Reject superseded model replies, even before the next transcript."""
         with self.lock:
+            self.expire()
             if (
                 self.interrupted
                 or not self.pending
                 or message.get("request") != self.pending
             ):
                 return False
-            self.pending = self.original = ""
+            self.clear_request()
             self.reset("")
             return True
 
     def continuation(self, action: dict[str, str]) -> dict[str, str]:
         """Bind a second sentence to the first inspection, never a new tab."""
         with self.lock:
+            self.expire()
             if self.pending and (
                 action["action"] == "draft" or action.get("intent") == "route"
             ):
@@ -107,8 +129,11 @@ class SilenceGate:
                     "request": self.pending,
                     "text": self.original + " " + action["text"],
                 }
-            self.pending = self.original = ""
-            self.interrupted = False
+            elif self.hold_next and action["action"] == "draft":
+                action.pop("token", None)
+                action["manual"] = "yes"
+            self.hold_next = False
+            self.clear_request()
             return action
 
     def reset(self, token: str) -> None:
@@ -121,10 +146,12 @@ class SilenceGate:
             return self.advance(talking)
 
     def advance(self, talking: bool) -> dict[str, str] | None:
+        self.expire()
         if talking and self.pending:
             if self.interrupted:
                 return None
             self.interrupted = True
+            self.deadline = time.monotonic() + 35
             return {"action": "continuing", "request": self.pending}
         if talking and self.busy.is_set():
             self.busy.clear()
