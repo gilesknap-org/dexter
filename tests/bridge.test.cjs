@@ -1272,3 +1272,19 @@ test("Tab cannot arm auto-send after unresolved speech", async () => {
   await b.route({ action: "autoSend", token: "tab" });
   assert.equal(b.sent(), 0);
 });
+
+test("an interrupted mention render keeps the hold without authorizing send", async () => {
+  const b = menuBrowser();
+  await b.route({ action: "draft", manual: "yes", text: "Review @router" });
+  b.menu.open = true;
+  b.rows[1].click = () => { b.menu.open = false; };
+  await b.route({ action: "draft", option: "2", text: "choose two" });
+  b.context.dexterTab.cancel();
+  b.editor.value = "Review @tests/router.py ";
+  assert.ok(b.run({ action: "send" }).failure);
+  await b.route({ action: "draft", text: "carefully", token: "more" });
+  assert.match(b.editor.value, /carefully$/);
+  assert.notEqual(b.badge(), "2s");
+  await b.route({ action: "autoSend", token: "more" });
+  assert.equal(b.sent(), 0);
+});

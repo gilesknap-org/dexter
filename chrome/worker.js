@@ -497,7 +497,8 @@ function execute({
       const before = raw();
       const url = location.href;
       const held = heldBefore();
-      globalThis.dexterDraft = null;
+      // Keep the hold even if capture times out, without claiming the text.
+      globalThis.dexterDraft = held ? { editor, url, manual: true } : null;
       row.click();
       // T3 renders mentions asynchronously. Never adopt unrelated later edits.
       const controller = new AbortController();
