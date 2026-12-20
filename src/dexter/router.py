@@ -4,10 +4,10 @@ import json
 import re
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .claude import ACTIONS, candidate
-from .keys import parse_chord
+from .keys import Shortcuts, parse_chord
 
 WORDS: dict[str, str] = dict(
     zip(
@@ -107,6 +107,8 @@ class Router:
     automatic: bool = False
     classify: Callable[[str], str] | None = None
 
+    shortcuts: Shortcuts = field(default_factory=Shortcuts, init=False)
+
     def __post_init__(self) -> None:
         if (
             not normalize(self.wake)
@@ -128,6 +130,14 @@ class Router:
             ["Alt X", "Shift Tab", "Control Shift P"],
             ["Space", "Escape", "Backspace", "Arrow down"],
             ["Press Home", "Press End", "Page up", "Page down"],
+            [
+                "Confirm or Cancel within 10 seconds",
+                "Ctrl W/Q",
+                "Ctrl Shift W/Q",
+                "Alt F4",
+                "Ctrl F4",
+            ],
+            ["Always blocked", "Ctrl Alt F1–F12", "Ctrl Alt Delete"],
             ["Press Delete", "Press F5", "Press A"],
         ]
         return {"action": "help", "text": json.dumps(groups)}
@@ -152,6 +162,8 @@ class Router:
 
     def route(self, text: str) -> dict[str, str] | None:
         key = normalize(text)
+        if response := self.shortcuts.speech(key):
+            return response
         if key == normalize(self.sleep):
             self.awake = False
             return {"action": "sleep"}
@@ -170,6 +182,8 @@ class Router:
                 return {"action": command}
         if not self.awake or not key:
             return None
+        if key == "confirm":
+            return {"action": "dismiss"}
         if command := COMMANDS.get(key):
             if command == "help":
                 return self.help_message()
@@ -177,7 +191,7 @@ class Router:
                 self.automatic = command == "autoOn"
             return {"action": command}
         if chord := parse_chord(key):
-            return {"action": "keyChord", "text": chord}
+            return self.shortcuts.request(chord)
         if key.startswith("click "):
             parts = key.split()[1:]
             hint = "".join(WORDS.get(p, p) for p in parts)

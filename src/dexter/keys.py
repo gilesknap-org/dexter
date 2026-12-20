@@ -1,8 +1,11 @@
 """Parse one spoken key combination and validate it again at the device."""
 
 import re
+import secrets
 import string
 import time
+from dataclasses import dataclass
+from threading import Lock
 from typing import Any
 
 MODIFIERS = {
@@ -59,17 +62,126 @@ def parse_chord(key: str) -> str | None:
     return "key:" + "+".join([*modifiers, base])
 
 
-def press_chord(device: Any, event: int, keys: dict[str, int], message: str) -> None:
-    """Accept only canonical chords, and release held keys in reverse order."""
+# Local additions use canonical key names, with modifiers sorted alphabetically.
+EXTRA_SENSITIVE: dict[str, str] = {}
+EXTRA_BLOCKED: set[str] = set()
+SENSITIVE = {
+    "LEFTCTRL+W": "Close tab",
+    "LEFTCTRL+Q": "Quit application",
+    "LEFTCTRL+LEFTSHIFT+W": "Close window",
+    "LEFTCTRL+LEFTSHIFT+Q": "Quit session or application",
+    "LEFTALT+F4": "Close window",
+    "LEFTCTRL+F4": "Close tab",
+}
+
+
+def classify(message: str) -> tuple[str, str]:
+    """Return policy and a display label. Invalid input is always blocked."""
     if not message.startswith("key:"):
-        return
+        return "blocked", ""
     *modifiers, base = message[4:].split("+")
+    mods = set(modifiers)
     if (
         base not in BASE_KEYS
-        or len(modifiers) != len(set(modifiers))
-        or not set(modifiers).issubset(MODIFIERS.values())
+        or len(modifiers) != len(mods)
+        or not mods.issubset(MODIFIERS.values())
+        or (
+            {"LEFTCTRL", "LEFTALT"} <= mods
+            and (base == "DELETE" or re.fullmatch(r"F[0-9]+", base))
+        )
     ):
-        return
+        return "blocked", ""
+    chord = "+".join([*sorted(mods), base])
+    if chord in EXTRA_BLOCKED:
+        return "blocked", ""
+    if chord in SENSITIVE or chord in EXTRA_SENSITIVE:
+        return "sensitive", SENSITIVE.get(chord) or EXTRA_SENSITIVE[chord]
+    return "safe", ""
+
+
+@dataclass
+class Request:
+    chord: str
+    token: str
+    deadline: float
+    shown: bool = False
+
+
+class Shortcuts:
+    """One request shared between speech and the native keyboard reader."""
+
+    def __init__(self) -> None:
+        self.lock = Lock()
+        self.pending: Request | None = None
+        self.chime = False
+
+    def request(self, chord: str) -> dict[str, str]:
+        policy, label = classify(chord)
+        with self.lock:
+            self.pending = None
+            if policy == "blocked":
+                return {"action": "blocked"}
+            if policy == "safe":
+                return {"action": "keyChord", "text": chord}
+            token = secrets.token_hex(16)
+            self.pending = Request(chord, token, time.monotonic() + 10)
+            shortcut = (
+                chord[4:]
+                .replace("LEFTCTRL", "Ctrl")
+                .replace("LEFTALT", "Alt")
+                .replace("LEFTSHIFT", "Shift")
+            )
+            return {
+                "action": "prompt",
+                "request": token,
+                "shortcut": shortcut,
+                "label": label,
+                "chime": "on" if self.chime else "off",
+            }
+
+    def speech(self, phrase: str) -> dict[str, str] | None:
+        with self.lock:
+            req = self.pending
+            if not req:
+                return None
+            if phrase == "confirm" and req.shown and time.monotonic() < req.deadline:
+                return {"action": "confirm", "request": req.token}
+            self.pending = None
+            return {"action": "dismiss", "request": req.token}
+
+    def receive(self, message: str) -> str | None:
+        """Consume a token before returning its original chord for injection."""
+        action, _, token = message.partition(":")
+        with self.lock:
+            req = self.pending
+            if not req or token != req.token:
+                return None
+            if action == "shown" and time.monotonic() < req.deadline:
+                req.shown = True
+                return None
+            self.pending = None
+            if action == "approve" and req.shown and time.monotonic() < req.deadline:
+                return req.chord
+            return None
+
+
+def press_chord(
+    device: Any,
+    event: int,
+    keys: dict[str, int],
+    message: str,
+    shortcuts: Shortcuts | None = None,
+) -> None:
+    """Validate again here, even if the extension bypasses the speech router."""
+    if message.startswith("key:"):
+        if classify(message)[0] != "safe":
+            return
+    else:
+        chord = shortcuts.receive(message) if shortcuts else None
+        if not chord or classify(chord)[0] != "sensitive":
+            return
+        message = chord
+    *modifiers, base = message[4:].split("+")
     held: list[int] = []
     try:
         for name in [*modifiers, base]:

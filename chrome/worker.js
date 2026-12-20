@@ -1,6 +1,22 @@
 // Chrome serializes this function into the active tab's isolated world.
-function execute({ action, text, token, retryId }) {
+function execute({
+  action,
+  text,
+  token,
+  retryId,
+  request,
+  label: promptLabel,
+  shortcut,
+  chime,
+}) {
   try {
+    const active = globalThis.dexterPrompt;
+    if (action === "dismiss" || action === "verify") {
+      if (!active || active.request !== request) return false;
+      const valid = action === "verify" && active.valid();
+      active.close();
+      return valid && document.hasFocus() && location.href === active.url;
+    }
     if (!document.hasFocus()) throw Error("Focus Chrome first");
     const help = globalThis.dexterHelp;
     if (action === "closeHelp") {
@@ -86,6 +102,124 @@ function execute({ action, text, token, retryId }) {
       globalThis.dexterHelp = { dialog, body };
       dialog.showModal();
       return;
+    }
+    if (action === "prompt") {
+      if (active) throw Error("A shortcut is already pending");
+      const host = document.createElement("div");
+      const root = host.attachShadow({ mode: "closed" });
+      const style = document.createElement("style");
+      style.textContent = `
+        dialog { color-scheme:dark; color:#fafafa; background:#162030;
+          border:1px solid #526077; border-radius:18px; padding:24px;
+          width:min(360px,75vw); font:16px/1.5 system-ui; box-shadow:0 18px 60px #0008 }
+        dialog::backdrop { background:#07112199 }
+        h2 { margin:10px 0; font-size:24px }
+        kbd { background:#2b394d; padding:4px 10px; border-radius:6px }
+        strong { color:#ffd391; font-size:14px }
+        p { margin:14px 0; color:#dee7f4 }
+        button { font:inherit; font-weight:600; padding:8px 18px; border:none;
+          border-radius:9px; background:#344359; color:white; cursor:pointer }
+        button+button { background:#ffd391; color:#201605; margin-left:12px }
+        button:focus-visible { outline:3px solid #88deff; outline-offset:3px }
+      `;
+      const dialog = document.createElement("dialog");
+      root.append(style, dialog);
+      dialog.setAttribute("aria-labelledby", "title");
+      dialog.setAttribute("aria-describedby", "shortcut warning instructions");
+      function add(tag, value, id) {
+        const node = document.createElement(tag);
+        if (id) node.id = id;
+        node.textContent = value;
+        dialog.append(node);
+        return node;
+      }
+      const countdown = add("strong", "Dexter · 10 seconds left");
+      countdown.setAttribute("role", "timer");
+      add("h2", promptLabel + "?", "title");
+      add("kbd", shortcut, "shortcut");
+      add("p", "This shortcut may discard unsaved work.", "warning");
+      add(
+        "p",
+        "Say “Confirm” or “Cancel”. Any other phrase cancels.",
+        "instructions",
+      );
+      const cancel = add("button", "Cancel");
+      const confirm = add("button", "Confirm");
+      const url = location.href;
+      const deadline = performance.now() + 10000;
+      const valid = () =>
+        dialog.open &&
+        dialog.isConnected &&
+        dialog.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }) &&
+        document.hasFocus() &&
+        location.href === url &&
+        performance.now() < deadline;
+      const events = new AbortController();
+      function close() {
+        events.abort();
+        clearInterval(timer);
+        if (globalThis.dexterPrompt?.request === request)
+          delete globalThis.dexterPrompt;
+        dialog.close();
+        host.remove();
+      }
+      function dismiss() {
+        close();
+        chrome.runtime
+          .sendMessage({ decision: "dismiss", request })
+          .catch(() => {});
+      }
+      const timer = setInterval(() => {
+        if (!valid()) return dismiss();
+        countdown.textContent =
+          "Dexter · " +
+          Math.ceil((deadline - performance.now()) / 1000) +
+          "s left";
+      }, 200);
+      const options = { signal: events.signal };
+      for (const name of ["blur", "pagehide", "popstate", "hashchange"])
+        window.addEventListener(name, dismiss, options);
+      globalThis.navigation?.addEventListener("navigate", dismiss, options);
+      dialog.addEventListener("close", dismiss, options);
+      cancel.onclick = dismiss;
+      confirm.onclick = (event) => {
+        if (event.isTrusted && valid())
+          chrome.runtime
+            .sendMessage({ decision: "confirm", request })
+            .catch(dismiss);
+      };
+      globalThis.dexterPrompt = { request, valid, close, url };
+      try {
+        document.body.append(host);
+        dialog.showModal();
+        cancel.focus();
+        if (!valid()) throw Error("Shortcut dialog unavailable");
+      } catch (error) {
+        close();
+        throw error;
+      }
+      if (chime === "on") {
+        try {
+          const audio = new AudioContext();
+          const tone = audio.createOscillator();
+          const gain = audio.createGain();
+          gain.gain.value = 0.025;
+          gain.gain.exponentialRampToValueAtTime(
+            0.001,
+            audio.currentTime + 0.18,
+          );
+          tone.connect(gain).connect(audio.destination);
+          tone.start();
+          tone.stop(audio.currentTime + 0.2);
+          setTimeout(() => audio.close(), 400);
+        } catch {
+          /* Audio is optional. */
+        }
+      }
+      return true;
     }
     const t3 =
       location.origin === "http://127.0.0.1:3773" &&
@@ -292,7 +426,69 @@ function reportFailure(error) {
   port?.postMessage(code);
   status("?", msg);
 }
+let promptJob;
+
+async function inDocument(job, action) {
+  const [reply] = await chrome.scripting.executeScript({
+    target: { tabId: job.tab, documentIds: [job.documentId] },
+    func: execute,
+    args: [{ action, request: job.request }],
+  });
+  return reply.documentId === job.documentId && reply.result === true;
+}
+
+function finish(job, approved = false) {
+  if (promptJob !== job) return;
+  promptJob = undefined;
+  clearTimeout(job.timer);
+  if (!approved && job.documentId) inDocument(job, "dismiss").catch(() => {});
+  port?.postMessage((approved ? "approve:" : "dismiss:") + job.request);
+  status(
+    automatic ? "AUT" : "ON",
+    approved ? "Shortcut confirmed" : "Shortcut cancelled",
+  );
+}
+
+async function decide(request) {
+  const job = promptJob;
+  if (!job || job.request !== request || job.checking) return;
+  if (!job.documentId) return finish(job);
+  job.checking = true;
+  try {
+    const win = await chrome.windows.getLastFocused();
+    const [tab] = await chrome.tabs.query({ windowId: win.id, active: true });
+    if (
+      promptJob === job &&
+      win.focused &&
+      win.id === job.window &&
+      tab?.id === job.tab &&
+      tab.url === job.url &&
+      (await inDocument(job, "verify"))
+    )
+      return finish(job, true);
+  } catch {
+    /* A missing document cancels the request. */
+  }
+  finish(job);
+}
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  const job = promptJob;
+  if (
+    !job ||
+    sender.tab?.id !== job.tab ||
+    sender.documentId !== job.documentId ||
+    sender.frameId !== 0 ||
+    message?.request !== job.request
+  )
+    return;
+  respond(true);
+  if (message.decision === "confirm") void decide(job.request);
+  if (message.decision === "dismiss") finish(job);
+});
+
 function interrupt() {
+  if (promptJob) finish(promptJob);
   generation++;
   if (waiting) clearTimeout(waiting.timer);
   if (pending || waiting) {
@@ -305,7 +501,7 @@ function interrupt() {
 chrome.tabs.onActivated.addListener(interrupt);
 chrome.tabs.onUpdated.addListener((tab, changes) => {
   if (
-    (waiting?.tab === tab || pending?.tab === tab) &&
+    (waiting?.tab === tab || pending?.tab === tab || promptJob?.tab === tab) &&
     (changes.url || changes.status === "loading")
   )
     interrupt();
@@ -320,12 +516,20 @@ function status(text, title) {
 }
 async function route(message) {
   const { action } = message;
+  if (action === "confirm") return decide(message.request);
+  if (action === "dismiss") {
+    if (!message.request) interrupt();
+    else if (promptJob?.request === message.request) finish(promptJob);
+    return;
+  }
+  if (action === "autoSend" && (!pending || pending.token !== message.token))
+    return;
   const scheduled = pending;
   if (action === "autoSend") pending = undefined;
   else interrupt();
   if (message.automatic) automatic = message.automatic === "on";
   if (action === "speech" || action === "hold") return;
-  if (action === "autoSend" && scheduled?.token !== message.token) return;
+  if (action === "blocked") return status("BLK", "Shortcut blocked for safety");
   if (action === "autoOn") return status("AUT", "Automatic sending enabled");
   if (action === "autoOff") return status("ON", "Manual sending");
   if (action === "sleep") return status("ZZ", "Listening for wake phrase");
@@ -336,6 +540,19 @@ async function route(message) {
       : "Listening with manual sending",
   );
   if (action === "wake") return;
+  if (action !== "prompt") return dispatch(message, scheduled);
+  const job = { request: message.request };
+  promptJob = job;
+  job.timer = setTimeout(() => finish(job), 10000);
+  try {
+    await dispatch(message, scheduled, job);
+  } finally {
+    if (!job.shown) finish(job);
+  }
+}
+
+async function dispatch(message, scheduled, job) {
+  const { action } = message;
   const current = generation;
   const win = await chrome.windows.getLastFocused();
   if (!win.focused) throw Error("Focus Chrome first");
@@ -365,12 +582,26 @@ async function route(message) {
       "Switch to T3 or a regular web page, then repeat your command.",
     );
   }
+  if (job) {
+    if (promptJob !== job) return;
+    Object.assign(job, { tab: tabs[index].id, window: win.id, url });
+  }
   const [result] = await chrome.scripting.executeScript({
     target: { tabId: tabs[index].id },
     func: execute,
     args: [message],
   });
-  if (current !== generation) return;
+  if (current !== generation && !job) return;
+  if (job) {
+    if (result.result?.failure && job === promptJob)
+      throw Error(result.result.failure);
+    if (!result.documentId || result.result !== true) return;
+    job.documentId = result.documentId;
+    if (job !== promptJob) return inDocument(job, "dismiss").catch(() => {});
+    port.postMessage("shown:" + job.request);
+    job.shown = true;
+    return status("CFM", "Say Confirm or Cancel within ten seconds");
+  }
   if (typeof result.result === "string") port.postMessage(result.result);
   if (result.result?.failure) throw Error(result.result.failure);
   if (result.error) throw Error(result.error.message);

@@ -34,7 +34,14 @@ function browser(label = "Send message") {
   const context = vm.createContext({
     crypto: require("node:crypto"),
     chrome: {
-      runtime: { getManifest: () => ({ version: "0.1.1" }) },
+      runtime: {
+        onMessage: {
+          addListener(fn) {
+            context.onDecision = fn;
+          },
+        },
+        getManifest: () => ({ version: "0.1.1" }),
+      },
       tabs: {
         onUpdated: { addListener() {} },
         onActivated: { addListener() {} },
@@ -371,4 +378,154 @@ test("compact badges keep the complete explanation in the tooltip", async () => 
   context.status("LONGER", "Full status description");
   assert.equal(badge, "LON");
   assert.match(tooltip, /Full status description/);
+});
+
+function promptBrowser() {
+  const b = busyBrowser();
+  const c = b.context;
+  const messages = [];
+  const buttons = [];
+  const events = {};
+  c.AbortController = AbortController;
+  c.window = {
+    addEventListener(name, fn) {
+      events[name] = fn;
+    },
+  };
+  c.performance = performance;
+  c.setInterval = () => 1;
+  c.clearInterval = () => {};
+  c.document.body = { append() {} };
+  c.document.createElement = (tag) => {
+    const node = {
+      append() {},
+      attachShadow() {
+        return this;
+      },
+      remove() {},
+      focus() {},
+      addEventListener() {},
+      setAttribute() {},
+      isConnected: true,
+      showModal() {
+        this.open = true;
+      },
+      close() {
+        this.open = false;
+      },
+      checkVisibility: () => true,
+    };
+    if (tag === "button") buttons.push(node);
+    return node;
+  };
+  c.connection = { postMessage: (message) => messages.push(message) };
+  vm.runInContext("port = connection", c);
+  c.chrome.runtime.sendMessage = async (message) =>
+    c.onDecision(
+      message,
+      {
+        tab: { id: 1 },
+        frameId: 0,
+        documentId: "original",
+      },
+      () => {},
+    );
+  const show = () =>
+    b.route({
+      action: "prompt",
+      request: "abc",
+      label: "Close tab",
+      shortcut: "Ctrl+W",
+    });
+  const confirm = () => b.route({ action: "confirm", request: "abc" });
+  return { ...b, messages, buttons, events, show, confirm };
+}
+
+test("voice confirmation checks the original document once and cancels automatic send", async () => {
+  const b = promptBrowser();
+  await b.route({ action: "draft", text: "Keep me", token: "old" });
+  await b.show();
+  assert.equal(b.badge(), "CFM");
+  await b.route({ action: "autoSend", token: "old" });
+  await b.route({ action: "confirm", request: "stale" });
+  await b.confirm();
+  await b.confirm();
+  assert.deepEqual(b.messages, ["send-cancelled", "shown:abc", "approve:abc"]);
+  assert.equal(b.sent(), 0);
+  assert.equal(b.context.dexterPrompt, undefined);
+});
+
+test("only a trusted click in the original document can approve", async () => {
+  const b = promptBrowser();
+  await b.show();
+  b.buttons[1].onclick({ isTrusted: false });
+  b.context.onDecision(
+    { decision: "confirm", request: "abc" },
+    { tab: { id: 1 }, frameId: 0, documentId: "other" },
+  );
+  await new Promise(setImmediate);
+  assert.deepEqual(b.messages, ["shown:abc"]);
+  b.buttons[1].onclick({ isTrusted: true });
+  await new Promise(setImmediate);
+  assert.deepEqual(b.messages, ["shown:abc", "approve:abc"]);
+});
+
+test("timeout, cancel, blur, navigation and lost focus invalidate approval", async () => {
+  for (const cancel of [
+    (b) => b.tick(),
+    (b) => b.buttons[0].onclick(),
+    (b) => b.events.blur(),
+    (b) => b.events.pagehide(),
+    (b) => b.context.interrupt(),
+    (b) => {
+      b.context.location.href = "/thread/other";
+    },
+    (b) => {
+      b.context.document.hasFocus = () => false;
+    },
+    (b) => b.route({ action: "dismiss", request: "abc" }),
+    (b) => {
+      b.context.chrome.tabs.query = async () => [{ id: 2, active: true }];
+    },
+  ]) {
+    const b = promptBrowser();
+    await b.show();
+    await cancel(b);
+    await b.confirm();
+    assert.deepEqual(b.messages, ["shown:abc", "dismiss:abc"]);
+    assert.equal(b.context.dexterPrompt, undefined);
+  }
+});
+
+test("help prevents arming a shortcut", async () => {
+  const b = promptBrowser();
+  b.context.dexterHelp = { dialog: { open: true } };
+  await assert.rejects(b.show(), /Close help/);
+  await b.confirm();
+  assert.deepEqual(b.messages, ["dismiss:abc"]);
+});
+
+test("disconnect while document verification is in flight invalidates the result", async () => {
+  const b = promptBrowser();
+  await b.show();
+  const scripting = b.context.chrome.scripting;
+  const inject = scripting.executeScript;
+  let release;
+  scripting.executeScript = async (options) => {
+    const result = await inject(options);
+    if (options.args[0].action === "verify") {
+      assert.equal(options.target.documentIds[0], "original");
+      await new Promise((resolve) => {
+        release = resolve;
+      });
+    }
+    return result;
+  };
+  const decision = b.confirm();
+  await new Promise(setImmediate);
+  b.context.connection.disconnect = () => {};
+  b.click();
+  release();
+  await decision;
+  assert.deepEqual(b.messages, ["shown:abc", "dismiss:abc"]);
 });

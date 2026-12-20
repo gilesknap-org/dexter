@@ -62,6 +62,8 @@ Hover over the Dexter icon for the full status.
 | `ON` | Listening with manual sending |
 | `AUT` | Listening with automatic sending |
 | `4s` | Waiting for four seconds of silence before sending |
+| `CFM` | Say Confirm or Cancel within ten seconds |
+| `BLK` | Shortcut blocked for safety |
 | `BSY` | Waiting for T3 to finish |
 | `OK` | Clicked Send in T3 |
 | `TAB` | Switch to a supported web page |
@@ -78,9 +80,31 @@ on their own. Prefix single letters, digits, Home, End and Delete with “press�
 “Press Enter” and “Hit Enter” retain their guarded T3 send behaviour.
 
 Keep Chrome focused. Dexter uses a Linux virtual keyboard, so desktop shortcuts
-can take precedence over the web page. For example, Alt+F4 can close a window
-and Ctrl+Alt+F2 can switch to a different virtual console. A keyboard edit changes the draft and
-can invalidate Dexter’s automatic send. No clipboard contents go to the router.
+can take precedence over the web page. A keyboard edit can invalidate automatic
+send. No clipboard contents go to the router.
+
+**Closing tabs, windows and applications.** Ctrl+W, Ctrl+Q, Ctrl+Shift+W,
+Ctrl+Shift+Q, Alt+F4 and Ctrl+F4 open a confirmation dialog. Check the action
+and shortcut, then say **“Confirm”** or click **Confirm** within ten seconds
+of the request. Say **“Cancel”**, click **Cancel** or press Escape to dismiss.
+Any other phrase cancels without becoming a draft. Switching tabs, navigating,
+losing focus, disconnecting or timing out also cancels. A new request stops
+pending automatic sends. Close help before requesting a shortcut. If the dialog
+cannot open on the focused page, the shortcut cannot run.
+
+**Always blocked.** Ctrl+Alt+F1 through Ctrl+Alt+F12 and Ctrl+Alt+Delete
+remain blocked in any modifier order, including with Shift.
+
+For a quiet optional tone, create `~/.config/dexter/shortcut-chime` and
+restart Dexter. Remove it and restart to turn sound off. Chrome may suppress
+audio on pages where you haven't interacted yet.
+
+To extend the local policy, edit `EXTRA_SENSITIVE` and `EXTRA_BLOCKED` in
+`src/dexter/keys.py` and restart Dexter. For example, use
+`EXTRA_SENSITIVE = {"LEFTCTRL+R": "Reload page"}` and
+`EXTRA_BLOCKED = {"LEFTALT+LEFTCTRL+T"}`. Sort modifier names alphabetically
+before the base key. Blocks always take priority. The native host checks the
+same rules again before pressing keys.
 
 ### Voice command reference
 
